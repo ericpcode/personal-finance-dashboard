@@ -34,6 +34,7 @@ Status: the schema, data loading, Plaid sync, classification, encrypted backups,
 | `balance_snapshots` | One balance per account per day. Net worth reads from here. |
 | `import_batches` | Tracks CSV imports so a bad import can be rolled back. |
 | `plaid_items` | One row per linked institution: encrypted access token, sync cursor, status. Nothing references it, and the AI chat's query functions must never read it. |
+| `job_runs` | One row per scheduled job (`sync_all`): first attempt, last attempt, last success, last exit code. Timestamps and a code only. Written best-effort by `sync:all`; read by `alerts:check-stale` (see [ALERTS.md](ALERTS.md)). The chat's query functions must never read it. |
 
 Database-level checks include: `last4` is exactly 4 digits; a `nickname` is null or has a visible character and is at most 60 characters; `category_id` and `category_source` are both set or both null; `transfer_pair_id` only on transfers; Plaid rows need `external_id` and CSV rows need `dedupe_key`; a rule's `min_amount <= max_amount`; trade fees are non-negative.
 

@@ -427,3 +427,35 @@ export const plaidItems = pgTable(
   },
   (t) => [index('plaid_items_institution_id_idx').on(t.institutionId)],
 )
+
+/**
+ * When each scheduled job last ran and last succeeded, so a staleness check
+ * can notice a job that has stopped working (alerts:check-stale). One row per
+ * job, holding timestamps and an exit code only: no names, counts, or data.
+ * `created_at` is the job's first recorded attempt. Written best-effort by
+ * sync:all, which never fails because of it. Nothing references this table
+ * and the chat query functions must never read it.
+ */
+export const jobRuns = pgTable(
+  'job_runs',
+  {
+    /** The job's fixed name, for example sync_all. */
+    job: text('job').primaryKey(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastAttemptAt: timestamp('last_attempt_at', {
+      withTimezone: true,
+    }).notNull(),
+    /** Set only when a run succeeded (for sync:all, exit 0 or 1). */
+    lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+    lastExitCode: integer('last_exit_code'),
+  },
+  (t) => [
+    check('job_runs_job_valid', sql`${t.job} ~ '^[a-z][a-z_]{0,39}$'`),
+    check(
+      'job_runs_exit_code_valid',
+      sql`${t.lastExitCode} is null or ${t.lastExitCode} between 0 and 255`,
+    ),
+  ],
+)

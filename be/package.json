@@ -23,6 +23,7 @@
     "classify:run": "tsx --env-file=.env scripts/classify.ts",
     "sync:all": "tsx --env-file=.env scripts/syncAll.ts",
     "alerts:test": "tsx --env-file=.env scripts/alertsTest.ts",
+    "alerts:check-stale": "tsx --env-file=.env scripts/alertsCheckStale.ts",
     "backup:db": "tsx --env-file=.env scripts/backupDb.ts",
     "backup:tokens": "tsx --env-file=.env scripts/backupTokens.ts",
     "restore:check": "tsx --env-file=.env scripts/restoreCheck.ts",

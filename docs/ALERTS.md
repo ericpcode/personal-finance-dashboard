@@ -22,23 +22,23 @@ A single failed backup is P2. It becomes P1 only through `backup_stale` (no succ
 
 ## Catalog
 
-"Raised by" says what sends it today. The alerts marked **later** are in the catalog (so they can be tested with `alerts:test`) but are raised by the staleness check, which is a separate change.
+"Raised by" says what sends it. `alerts:check-stale` is the staleness check (see below).
 
-| Id                             | Severity | Raised by              | Trigger                                                                                                                              | What to do                                                                                |
-| ------------------------------ | -------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `backup_stale`                 | P1       | later: staleness check | No successful database or tokens backup in more than 14 days (from the timestamps in the backup file names)                          | Run `npm run backup:db` and `npm run backup:tokens`, then check the scheduled backup task |
-| `sync_total_failure`           | P1       | `sync:all`             | Exit 2 for any reason except an unreachable database: bad configuration, the sync could not start, or no institution could be synced | Run `npm run sync:plaid` by hand to see which step fails; check the configuration         |
-| `database_unreachable`         | P1       | `sync:all`             | `sync:all` could not connect to the database (exit 2)                                                                                | Check that the database is up and `DATABASE_URL` is right                                 |
-| `backup_db_failed`             | P2       | `backup:db`            | The database backup failed for any reason, including a crash before any work started                                                 | Run `npm run backup:db` by hand to see the error; Docker must be running                  |
-| `backup_tokens_failed`         | P2       | `backup:tokens`        | The token backup failed for any reason                                                                                               | Run `npm run backup:tokens` by hand                                                       |
-| `sync_partial_failure`         | P2       | `sync:all`             | At least one institution failed to sync in this run                                                                                  | Run `npm run sync:plaid` by hand to see which                                             |
-| `plaid_item_needs_attention`   | P2       | `sync:all`             | One or more items are in `login_required` or `error` status                                                                          | Re-link the institution. It alerts every run until fixed                                  |
-| `sync_stale`                   | P2       | later: staleness check | No successful sync in over 36 hours                                                                                                  | Check the scheduled task; run `npm run sync:all` by hand                                  |
-| `classify_errors`              | P2       | `sync:all`             | Classification failed, or invalid rules were skipped                                                                                 | Run `npm run classify:run` by hand; check the rules in the database                       |
-| `sync_succeeded_after_retries` | P3       | `sync:all`             | Every institution synced, but only after retries                                                                                     | Nothing, unless it keeps happening                                                        |
-| `storage_nearing_limit`        | P3       | later: staleness check | Database size is at 80% or more of `STORAGE_LIMIT_MB`                                                                                | Check storage in the Neon console                                                         |
-| `plaid_item_limit_near`        | P3       | later: staleness check | Linked items are at 80% or more of `PLAID_ITEM_LIMIT`                                                                                | Check your Plaid plan before linking more                                                 |
-| `run_summary`                  | P4       | `sync:all`             | After a run that got as far as classifying, if `ALERT_SEND_SUMMARY=true`                                                             | Nothing: counts only                                                                      |
+| Id                             | Severity | Raised by            | Trigger                                                                                                                              | What to do                                                                                |
+| ------------------------------ | -------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `backup_stale`                 | P1       | `alerts:check-stale` | No successful database or tokens backup in more than 14 days (from the timestamps in the backup file names)                          | Run `npm run backup:db` and `npm run backup:tokens`, then check the scheduled backup task |
+| `sync_total_failure`           | P1       | `sync:all`           | Exit 2 for any reason except an unreachable database: bad configuration, the sync could not start, or no institution could be synced | Run `npm run sync:plaid` by hand to see which step fails; check the configuration         |
+| `database_unreachable`         | P1       | `sync:all`           | `sync:all` could not connect to the database (exit 2)                                                                                | Check that the database is up and `DATABASE_URL` is right                                 |
+| `backup_db_failed`             | P2       | `backup:db`          | The database backup failed for any reason, including a crash before any work started                                                 | Run `npm run backup:db` by hand to see the error; Docker must be running                  |
+| `backup_tokens_failed`         | P2       | `backup:tokens`      | The token backup failed for any reason                                                                                               | Run `npm run backup:tokens` by hand                                                       |
+| `sync_partial_failure`         | P2       | `sync:all`           | At least one institution failed to sync in this run                                                                                  | Run `npm run sync:plaid` by hand to see which                                             |
+| `plaid_item_needs_attention`   | P2       | `sync:all`           | One or more items are in `login_required` or `error` status                                                                          | Re-link the institution. It alerts every run until fixed                                  |
+| `sync_stale`                   | P2       | `alerts:check-stale` | No successful sync in over 36 hours                                                                                                  | Check the scheduled task; run `npm run sync:all` by hand                                  |
+| `classify_errors`              | P2       | `sync:all`           | Classification failed, or invalid rules were skipped                                                                                 | Run `npm run classify:run` by hand; check the rules in the database                       |
+| `sync_succeeded_after_retries` | P3       | `sync:all`           | Every institution synced, but only after retries                                                                                     | Nothing, unless it keeps happening                                                        |
+| `storage_nearing_limit`        | P3       | `alerts:check-stale` | Database size is at 80% or more of `STORAGE_LIMIT_MB`                                                                                | Check storage in the Neon console                                                         |
+| `plaid_item_limit_near`        | P3       | `alerts:check-stale` | Linked items are at 80% or more of `PLAID_ITEM_LIMIT`                                                                                | Check your Plaid plan before linking more                                                 |
+| `run_summary`                  | P4       | `sync:all`           | After a run that got as far as classifying, if `ALERT_SEND_SUMMARY=true`                                                             | Nothing: counts only                                                                      |
 
 How `sync:all` picks alerts (exit codes are unchanged, see [DATABASE.md](DATABASE.md#10-scheduled-sync)):
 
@@ -96,6 +96,61 @@ npm --prefix be run alerts:test -- --id backup_stale --send
 
 Without `--send` it only prints the alert, and never the webhook. With `--send` it posts one message, marked "This is a test message", to the webhook for that severity (P1 uses `DISCORD_WEBHOOK_URL_P1` and pings you if `DISCORD_P1_MENTION` is set). `--severity` picks the first alert of that severity; `--id` picks an exact one. Exit codes: 0 done (or sent), 1 the send failed, 2 bad usage or no valid webhook for `--send`.
 
-## Not built yet
+## Staleness check
 
-The staleness check (`backup_stale`, `sync_stale`, `storage_nearing_limit`, `plaid_item_limit_near`) and its scheduled task come in a separate change. Until then those four are in the catalog but nothing raises them, and a scheduled job that never runs (the PC off, the task disabled) is not detected.
+`alerts:check-stale` notices jobs that stopped working, which no job can report about itself.
+
+```powershell
+npm --prefix be run alerts:check-stale
+```
+
+| Check       | Alert                        | Rule                                                                                                                                                                                         |
+| ----------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backups     | `backup_stale` (P1)          | The newest database backup, or the newest tokens backup, is **more than 14 days** old (exactly 14 days is fine), or there is none. A missing or unreadable `BACKUP_DIR` counts as no backups |
+| Sync        | `sync_stale` (P2)            | The last successful sync is **more than 36 hours** ago                                                                                                                                       |
+| Database    | `database_unreachable` (P1)  | The database cannot be reached. The remaining database checks are skipped                                                                                                                    |
+| Storage     | `storage_nearing_limit` (P3) | Mondays only. Database size is at **80% or more** of `STORAGE_LIMIT_MB`. Skipped when the variable is unset                                                                                  |
+| Plaid items | `plaid_item_limit_near` (P3) | Mondays only (in `APP_TIMEZONE`). Linked items are at **80% or more** of `PLAID_ITEM_LIMIT`. Skipped when the variable is unset                                                              |
+
+- **Backup age** comes only from the UTC timestamp in the backup file names (`db-<UTC timestamp>.dump.enc` and `tokens-<UTC timestamp>.tokens.enc`). File contents are never read and file names are never printed. A name with an impossible date, or any other file, is ignored. A timestamp in the future counts as age 0. The alert says which kind is stale (`database`, `tokens`, or both) and the age in whole days of the older stale one (left out when there is no backup at all).
+- **Sync age** comes from the `job_runs` table, where `sync:all` records its last attempt and last success. Only timestamps and the exit code are stored. A run counts as a success at exit 0 or 1 (something synced), so one institution stuck on a login does not make the sync look dead every day; that case is `plaid_item_needs_attention`. Exit 2, a skipped run (another run held the lock), and an unreachable database do not count.
+- **If `job_runs` has no row at all, `sync_stale` does nothing.** That is the state before the first `sync:all` run after the migration, so it will not alert on a sync that has simply not run since. The check prints `no sync run recorded yet; sync_stale skipped`.
+- **A row that has an attempt but never a success** counts from its first attempt: it is stale once that is more than 36 hours ago.
+- **Recording is best effort.** If the `job_runs` table does not exist yet (run `npm --prefix be run db:migrate`), or the write fails, `sync:all` carries on exactly as before and prints one line with a fixed code, for example `Job runs: not recorded (job_runs_missing)`. It never changes the sync or its exit code. The staleness check reports a missing table as `sync status unavailable (table missing: run db:migrate)` and does not alert.
+- **The Monday checks** need no stored state: because they only run on Mondays (in `APP_TIMEZONE`), a condition that stays true alerts once a week instead of every day.
+- **Limits are yours to set.** Nothing guesses your Neon or Plaid limits. `STORAGE_LIMIT_MB` (the storage limit in megabytes, from the Neon console) and `PLAID_ITEM_LIMIT` (how many institutions your plan allows) go in `be/.env`. Anything that is not a positive whole number is ignored and named once, without its value.
+
+Exit codes: 0 nothing to report, 1 an alert was raised, 2 it could not run fully (invalid configuration, or no `DATABASE_URL` so the database checks were skipped). Each alert id is sent at most once per run. Output is counts and fixed text, for example:
+
+```text
+Check: newest backup: database 1 days, tokens 2 days
+Check: sync is recent
+Check: storage and Plaid item limits are checked on Mondays
+```
+
+### Scheduled task (Windows Task Scheduler)
+
+Like the sync and backup tasks, this runs for your user and appends its output to a log in the backup folder. Daily at 7 PM; `-StartWhenAvailable` runs a missed start as soon as the computer is on. Adjust the repo path:
+
+```powershell
+$repo = 'C:\path\to\personal-finance-dashboard'
+$logDir = "$env:USERPROFILE\finance-backups"
+New-Item -ItemType Directory -Force $logDir | Out-Null
+
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' `
+  -Argument "/c npm --prefix `"$repo\be`" run alerts:check-stale >> `"$logDir\alerts-check.log`" 2>&1"
+$trigger = New-ScheduledTaskTrigger -Daily -At 7pm
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
+  -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'finance-alerts-check' -Action $action `
+  -Trigger $trigger -Settings $settings `
+  -Description 'Alert if a sync or backup has gone stale (npm run alerts:check-stale)'
+```
+
+```powershell
+Start-ScheduledTask -TaskName 'finance-alerts-check'                      # try it now
+Get-ScheduledTaskInfo -TaskName 'finance-alerts-check'                    # LastTaskResult is the exit code (0, 1, or 2)
+Get-Content "$env:USERPROFILE\finance-backups\alerts-check.log" -Tail 20 # recent output
+```
+
+**Limitation: it runs on this PC.** If the computer is off, asleep, or the task is disabled, the check does not run, so it cannot tell you that. With `-StartWhenAvailable` it runs when the computer comes back on, so a long outage is reported late, not while it is happening. It also shares a failure with what it watches: a PC that is off all day stops the sync, the backups, and this check together. Catching that needs something outside this computer, such as a heartbeat service the check pings, which is on the roadmap but not built.

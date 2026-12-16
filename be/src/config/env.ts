@@ -103,6 +103,15 @@ const envSchema = z.object({
    * ALERT_SEND_SUMMARY: "true" turns on the P4 run summary.
    */
   DISCORD_WEBHOOK_URL_P1: z.string().optional(),
+  /**
+   * Limits for the weekly P3 checks in alerts:check-stale, set by hand from
+   * your plans (never guessed in code). Plain optional strings: a bad value
+   * is ignored by the check (naming the variable) and never stops startup.
+   * STORAGE_LIMIT_MB: database storage limit, in megabytes.
+   * PLAID_ITEM_LIMIT: how many institutions your Plaid plan allows.
+   */
+  STORAGE_LIMIT_MB: z.string().optional(),
+  PLAID_ITEM_LIMIT: z.string().optional(),
   DISCORD_P1_MENTION: z.string().optional(),
   ALERT_SEND_SUMMARY: z.string().optional(),
 })

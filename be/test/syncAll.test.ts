@@ -530,6 +530,151 @@ describe('sync:all alerts', () => {
   })
 })
 
+describe('sync:all job_runs recording (best effort)', () => {
+  /** A recorder that remembers what it was asked, and can fail on demand. */
+  function recorder(behavior: {
+    attempt?: () => Promise<string | null>
+    finish?: () => Promise<string | null>
+  }) {
+    const calls: string[] = []
+    return {
+      calls,
+      jobRuns: {
+        attempt: async () => {
+          calls.push('attempt')
+          return behavior.attempt ? behavior.attempt() : null
+        },
+        finish: async (code: number) => {
+          calls.push(`finish ${code}`)
+          return behavior.finish ? behavior.finish() : null
+        },
+      } as SyncAllOptions['jobRuns'],
+    }
+  }
+
+  it('records the attempt, then the exit code, and prints nothing extra', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    const r = recorder({})
+    const result = await run(client, ['1'], { jobRuns: r.jobRuns })
+    expect(result.exitCode).toBe(0)
+    expect(r.calls).toEqual(['attempt', 'finish 0'])
+    expect(output.some((l) => l.startsWith('Job runs:'))).toBe(false)
+  })
+
+  it('records the exit code of a partial and a hard failure too', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const partial = recorder({})
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'login',
+    })
+    await run(client, ['1', '2'], { jobRuns: partial.jobRuns })
+    expect(partial.calls).toEqual(['attempt', 'finish 1'])
+
+    const hard = recorder({})
+    const { client: down } = fakePlaid({
+      [tokenFor('1')]: 'down',
+      [tokenFor('2')]: 'login',
+    })
+    await run(down, ['1', '2'], { jobRuns: hard.jobRuns })
+    expect(hard.calls).toEqual(['attempt', 'finish 2'])
+  })
+
+  it('a recorder that reports a code changes nothing but one fixed line', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    const r = recorder({
+      attempt: async () => 'job_runs_missing',
+      finish: async () => 'job_runs_missing',
+    })
+    const result = await run(client, ['1'], { jobRuns: r.jobRuns })
+    expect(result.exitCode).toBe(0)
+    expect(result.sync?.items).toBe(1)
+    expect(
+      output.filter((l) => l === 'Job runs: not recorded (job_runs_missing)'),
+    ).toHaveLength(2)
+    expect(output.at(-1)).toBe('Exit 0: success')
+  })
+
+  it('a recorder that throws (with a secret) changes nothing, and the secret stays out', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    const r = recorder({
+      attempt: async () => {
+        throw new Error('SECRET_CLASSIFY_BOOM Acme Fake Bank')
+      },
+      finish: async () => {
+        throw new Error('SECRET_CLASSIFY_BOOM Acme Fake Bank')
+      },
+    })
+    const result = await run(client, ['1'], { jobRuns: r.jobRuns })
+    expect(result.exitCode).toBe(0)
+    expect(output).toContain('Job runs: not recorded (job_runs_failed)')
+    // afterEach also scans every line for SECRET_CLASSIFY_BOOM.
+  })
+
+  it('the real recorder survives a missing table', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    const failing = {
+      insert: () => {
+        throw Object.assign(new Error('relation "job_runs" does not exist'), {
+          code: '42P01',
+        })
+      },
+      update: () => {
+        throw Object.assign(new Error('relation "job_runs" does not exist'), {
+          code: '42P01',
+        })
+      },
+    }
+    const { createJobRunRecorder } = await import('../src/jobs/jobRuns.js')
+    const result = await run(client, ['1'], {
+      jobRuns: createJobRunRecorder(failing as never),
+    })
+    expect(result.exitCode).toBe(0)
+    expect(output).toContain('Job runs: not recorded (job_runs_missing)')
+  })
+
+  it('records nothing when the database is unreachable', async () => {
+    const dead = createDb('postgres://fake:fake@127.0.0.1:1/fake', {
+      connectionTimeoutMillis: 2000,
+    })
+    dead.pool.on('error', () => {})
+    const r = recorder({})
+    const { client } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    try {
+      const result = await run(client, ['1'], {
+        db: dead.db,
+        pool: dead.pool,
+        jobRuns: r.jobRuns,
+      })
+      expect(result.exitCode).toBe(2)
+      expect(r.calls).toEqual([])
+    } finally {
+      await dead.pool.end()
+    }
+  })
+
+  it('records nothing when another run holds the lock', async () => {
+    const lockKey = randomInt(1, 2 ** 40)
+    const holder = await pool.connect()
+    try {
+      await holder.query('select pg_advisory_lock($1::bigint)', [lockKey])
+      const r = recorder({})
+      const { client } = fakePlaid({})
+      const result = await run(client, [], { lockKey, jobRuns: r.jobRuns })
+      expect(result.skippedLocked).toBe(true)
+      expect(r.calls).toEqual([])
+    } finally {
+      await holder.query('select pg_advisory_unlock_all()')
+      holder.release()
+    }
+  })
+})
+
 describe('sync:all retries', () => {
   it('retries transient 5xx up to 2 times with backoff, then succeeds', async () => {
     await makeItem('1')
