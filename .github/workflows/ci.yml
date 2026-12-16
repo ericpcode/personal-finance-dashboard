@@ -154,13 +154,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # Pure shell with a stub docker: no network, a few seconds.
+      # Pure shell, no Docker and no network: a few seconds.
       - name: Test the build retry script
         run: bash .github/scripts/docker-build-retry.test.sh
-      # Retries only registry and network errors (for example a Docker Hub
-      # rate limit on this shared runner). See docs/CI.md.
+      - name: Test the Dockerfile check
+        run: bash .github/scripts/dockerfile-check.test.sh
+      - name: Check the Dockerfile base image argument
+        run: bash .github/scripts/dockerfile-check.sh
+      # CI pulls the same official Node image from Amazon's public registry
+      # instead of Docker Hub, which rate-limits shared runner IPs. The
+      # script retries registry and network errors. See docs/CI.md.
       - name: Build be/Dockerfile (no push)
-        run: bash .github/scripts/docker-build-retry.sh --file be/Dockerfile --tag pfd-be:ci be
+        run: >-
+          bash .github/scripts/docker-build-retry.sh
+          --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:26-slim
+          --file be/Dockerfile --tag pfd-be:ci be
 
   # The single required check for branch protection. Skipped jobs count as
   # success; a failed or cancelled job fails this one.

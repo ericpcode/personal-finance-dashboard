@@ -1,6 +1,11 @@
 # Build context is be/ only: docker build -t pfd-be be
 
-FROM node:26-slim AS build
+# The Node base image. The default is the official image on Docker Hub. CI
+# passes --build-arg NODE_IMAGE=<same image on another registry> to avoid
+# Docker Hub's rate limit (see docs/CI.md). Every stage must use it.
+ARG NODE_IMAGE=node:26-slim
+
+FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
@@ -8,12 +13,12 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build
 
-FROM node:26-slim AS deps
+FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-FROM node:26-slim AS runtime
+FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
 # A container must listen on all interfaces; API_TOKEN is required in production.
 ENV HOST=0.0.0.0
