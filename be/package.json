@@ -19,7 +19,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "import:plaid-tokens": "tsx --env-file=.env scripts/importPlaidTokens.ts",
-    "sync:plaid": "tsx --env-file=.env scripts/syncPlaid.ts"
+    "sync:plaid": "tsx --env-file=.env scripts/syncPlaid.ts",
+    "classify:run": "tsx --env-file=.env scripts/classify.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

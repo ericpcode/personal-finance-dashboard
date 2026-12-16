@@ -1,3 +1,3 @@
 # finance
 
-Pure calculations (spend, budgets, net worth) with no I/O. No code yet.
+Pure calculations with no I/O. Today: transaction classification (`classify.ts`, `transfers.ts`, `rules.ts`, `money.ts`). Spend, budgets, and net worth come later.
