@@ -82,7 +82,7 @@ At startup the server also checks, once, whether the database has every migratio
 
 ### For the frontend
 
-Mirror this contract rather than parsing messages. Show the fixed message and the `ref` (so a screenshot or a copied line can be matched to the log); a `503` with `reason` may get its own hint, but unknown values of `reason` or `code` must fall back to the generic text. Never show or log anything but these fields.
+Mirror this contract rather than parsing messages. Show the fixed message and the `ref` (so a screenshot or a copied line can be matched to the log); a `503` with `reason` may get its own hint, but unknown values of `reason` or `code` must fall back to the generic text. Never show or log anything but these fields. The frontend does this: see "Errors and diagnostics" in `fe/README.md`.
 
 ## Net worth mapping
 

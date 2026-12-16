@@ -30,6 +30,7 @@ import {
   type Period,
 } from './spendingMonth.ts'
 import { Link } from 'react-router'
+import { ErrorDetail } from '@/features/overview/ErrorDetail.tsx'
 
 // Category ids are opaque tokens from the API.
 const ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -164,16 +165,19 @@ export function SpendingPage() {
             onDrill={drill}
           />
           {detailed.isError && (
-            <p role="alert" className="text-sm text-muted-foreground">
-              Subcategories could not be loaded.{' '}
-              <button
-                type="button"
-                className="underline"
-                onClick={() => void detailed.refetch()}
-              >
-                Try again
-              </button>
-            </p>
+            <>
+              <p role="alert" className="text-sm text-muted-foreground">
+                Subcategories could not be loaded.{' '}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => void detailed.refetch()}
+                >
+                  Try again
+                </button>
+              </p>
+              <ErrorDetail error={detailed.error} />
+            </>
           )}
           {hidden > 0 && (
             <p className="text-xs text-muted-foreground">

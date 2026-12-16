@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/card.tsx'
 import { Skeleton } from '@/components/ui/skeleton.tsx'
 import { formatDate, formatMoney } from '@/lib/money.ts'
+import { ErrorDetail } from './ErrorDetail.tsx'
 import { errorMessage } from './errorMessage.ts'
 
 function Row({
@@ -107,7 +108,10 @@ export function NetWorthCard() {
   } else if (query.isError) {
     body = (
       <div role="alert" className="space-y-3">
-        <p className="text-sm">{errorMessage(query.error, 'Net worth')}</p>
+        <div className="space-y-1">
+          <p className="text-sm">{errorMessage(query.error, 'Net worth')}</p>
+          <ErrorDetail error={query.error} />
+        </div>
         <Button
           type="button"
           variant="outline"

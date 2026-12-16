@@ -94,6 +94,30 @@ Five cards, each fetching and failing on its own (skeleton, error with Try again
 - **Phones:** each row becomes a card (date, description, amount, then account and category) with no sideways scrolling, and the filters fold behind a **Filters** button. Native selects and date inputs are used on purpose: they are accessible, work well on phones, and inject no styles under the CSP.
 - **Demo mode:** about 155 fake transactions over several pages, including pending, transfers, refunds, uncategorized, and a long description, and the filters really filter them.
 
+## Errors and diagnostics
+
+The client turns every failed request into an `ApiError` (`src/api/errors.ts`) with a `kind`, and the screen shows a fixed sentence per kind. The backend contract is in `docs/API.md`.
+
+| Kind               | Cause                               | What the screen says                                                | Retried?                       |
+| ------------------ | ----------------------------------- | ------------------------------------------------------------------- | ------------------------------ |
+| `unauthorized`     | 401                                 | Back to the unlock screen: "rejected or has expired"                | No                             |
+| `bad_request`      | 400                                 | "The server rejected the request."                                  | No                             |
+| `not_found`        | 404                                 | "The server does not have this endpoint… different versions."       | No                             |
+| `server`           | 500, or any other unexpected status | "The server hit an unexpected error."                               | Twice                          |
+| `unavailable`      | 503, `reason: schema_out_of_date`   | "The database needs an update. Run the migrations, then try again." | No (only a migration fixes it) |
+| `unavailable`      | 503, `reason: database_unavailable` | "The server cannot reach its database right now."                   | Twice                          |
+| `unavailable`      | 503, `reason: query_timeout`        | "The database took too long to answer."                             | Twice                          |
+| `unavailable`      | 503, no reason                      | "The service is temporarily unavailable."                           | Twice                          |
+| `network`          | The request never completed         | "Could not reach the server."                                       | Twice                          |
+| `timeout`          | The 20 s limit passed               | "The server took too long to respond."                              | Twice                          |
+| `invalid_response` | The body did not match the schema   | "The server sent data in an unexpected format."                     | No                             |
+
+Each message is the main sentence ("Net worth could not be loaded.") plus a small muted line with the cause and, when the server sent one, `Reference 9f3c01ab`. The reference is the backend's `ref` (also its `X-Request-Id`): quote it to find the matching line in the backend log.
+
+- **What is read from an error response:** only `code`, `reason` and `ref`. `code` and `reason` must be in the closed lists (and agree with the HTTP status; a `reason` only counts on a 503), and `ref` must be exactly 8 lowercase hex characters. The server's `message` and `fields` are never read, so nothing the server says can reach the screen or the console. An unknown value falls back to the generic text.
+- **Console log:** one line for each failed attempt, for example `[api] request failed kind=unavailable status=503 code=service_unavailable reason=schema_out_of_date ref=9f3c01ab path=/accounts attempt=1`. It holds only the kind, status, code, reason, ref, endpoint path (no query string), and attempt number; a bad response also lists the failing field paths and Zod issue codes (`paths=net_worth issues=invalid_type`). `console.warn` for 4xx, `console.error` for 5xx, network failures, timeouts, and bad responses. Never logged: the token, headers, request or response bodies, query strings, the server's message or fields, Zod messages, or received values. The query client logs each attempt (it knows the attempt number); the HTTP client logs a 401, since locking the app clears the cache.
+- **Simulating failures in demo mode:** add `?demo-error=<name>` to the URL when the demo starts (for example `/?demo-error=schema_out_of_date`). Names: `schema_out_of_date`, `database_unavailable`, `query_timeout`, `server`, `not_found`, `bad_request`, `network`, `timeout`, `bad_response`. Every demo request then fails that way, with the fake reference `0badc0de`. Only the demo client reads it; the real client ignores the URL (a test checks).
+
 ## Account labels
 
 Everywhere an account is shown (the Transactions table and the account filter), it is written by one helper, `accountLabel()` in `src/lib/accountLabel.ts`: **"Institution, Name ••1234"**. The `name` the API sends is already the display name (the owner's nickname if one is set, else the bank's name; nicknames are set in the database, see `docs/DATABASE.md`), so the frontend never chooses between them. The helper only avoids repeating itself, and never changes stored data:
