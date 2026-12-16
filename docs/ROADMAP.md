@@ -1,0 +1,69 @@
+# Roadmap
+
+What is done and what is left. For how the database layer was built, see [DATABASE.md](DATABASE.md). For design decisions, see [ARCHITECTURE.md](ARCHITECTURE.md). Work is done one pull request at a time.
+
+## Done
+
+- [x] `fe/` and `be/` scaffolded as separate npm projects, with lint, typecheck, tests, Docker, and CI
+- [x] Postgres schema, migrations (Drizzle), and database tests against a local Docker Postgres
+- [x] Plaid token encryption and a local loader for existing tokens
+- [x] Plaid sync: accounts, balances, transactions, holdings, and trades
+- [x] Classification: transfer matching, categories from Plaid, and category rules
+- [x] Encrypted database and token backups, with a restore check and a weekly schedule
+- [x] Daily scheduled sync and classify, with generic Discord alerts on failure
+
+## Next
+
+### Product features
+
+- [ ] **Read API**: typed query functions and GET endpoints for net worth, monthly summary, spending by category, transactions, accounts, and holdings. The AI chat will reuse the query functions.
+- [ ] **Dashboard UI**: overview (net worth, income vs. spending, spending by category), a filterable transactions table, accounts, and holdings. Needs a UI library decision first.
+- [ ] **Net worth history chart**: balance snapshots accumulate daily from the first scheduled sync.
+- [ ] **Editing in the UI**: change a transaction's category (recorded as manual), and manage categories and rules without SQL.
+- [ ] **AI chat tab**: tool definitions over the read API's query functions, Claude API with prepaid credits (start with the smaller model), capped results, and no account numbers or tokens ever sent to the model. See the chat model decision in ARCHITECTURE.md.
+- [ ] Optional later: budgets, recurring and subscription detection, investment allocation and performance views.
+
+### Data completeness
+
+- [ ] **CSV import with dedupe**: for institutions that cap Plaid history, accounts Plaid cannot read fully, and manual statements. Match on Plaid transaction id first, then date, amount, and normalized description. Uses `import_batches` so a bad import can be rolled back. Re-run classification afterward so transfers whose other leg was missing get paired.
+- [ ] **Small cleanup**: rules for one-sided transfers to accounts whose activity is not synced, review unpaired card payments, and a monthly-totals sanity check.
+- [ ] **Plaid Link flow in the app**: needed to re-link an institution that requires a new login, or to add one. Plaid Trial plans limit the number of Items, so avoid re-linking casually.
+
+### Hosting and access
+
+- [ ] **Hosting**: choose a host for the backend container that can join Tailscale, and decide how the frontend is served. Run production migrations as a separate step (the runtime image does not include `be/migrations/`). Move secrets into the host's environment.
+- [ ] **Private access**: Tailscale-only. Decide whether the UI also needs its own login.
+- [ ] **Demo mode**: a separate database seeded with fake data, so the app can be shown and screenshotted without real data.
+- [ ] **Scheduled jobs**: decide whether they stay on the local machine or move to the host.
+
+### Operations and security
+
+- [ ] Copy backups offsite, keep both encryption keys in a password manager, and run a restore drill periodically.
+- [ ] Add alerts for backup failures (only the sync alerts today).
+- [ ] Use `sslmode=verify-full` for database connections.
+- [ ] Turn on GitHub secret scanning and push protection for this public repo, and keep dependencies updated.
+- [ ] Restrict database network access if the plan allows it.
+- [ ] Key rotation for the token and backup keys (not implemented).
+- [ ] Keep docs current, add frontend tests, and polish the README.
+
+## Known technical debt
+
+- Transfers are not matched between transactions and trades, so money sent to accounts whose activity is not synced as transactions needs a rule to avoid counting as an expense.
+- The rule "`plaid_account_id` only on Plaid institutions" is enforced in application code, not by a database constraint.
+- Removed or amended investment trades cannot be detected with the endpoint used.
+
+## Open decisions
+
+- UI library for the frontend
+- Hosting target for the backend
+- Whether the UI needs a login on top of Tailscale
+- Demo mode design (separate seeded database vs. a flag)
+
+## Suggested order
+
+1. Read API
+2. Dashboard UI
+3. CSV import and data cleanup
+4. Hosting, Tailscale, and demo mode
+5. AI chat
+6. Hardening and docs, alongside the above
