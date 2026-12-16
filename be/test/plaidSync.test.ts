@@ -76,6 +76,8 @@ interface FakeItem {
   holdings?: FakeHoldingsResult | Error
   /** /investments/transactions/get handler; may throw. */
   trades?: (req: TradeRequest) => FakeTrade_[]
+  /** Accounts the trades response lists beyond the requested ones. */
+  tradesExtraAccounts?: FakeExtraAccount[]
 }
 
 interface FakeSecurity {
@@ -92,8 +94,16 @@ interface FakeHolding {
   value: number | null
   cost: number | null
 }
+/** An account an investments response lists but accounts/get didn't. */
+interface FakeExtraAccount {
+  id: string
+  type: string
+  subtype: string | null
+}
 interface FakeHoldingsResult {
   accounts: string[]
+  /** Listed in the response only; accounts/get never returned them. */
+  extraAccounts?: FakeExtraAccount[]
   holdings: FakeHolding[]
   securities: FakeSecurity[]
 }
@@ -146,6 +156,20 @@ function toTx(t: FakeTx) {
 const secPrefix = `fake-sec-${runId}`
 const SEC_NAME = `Fake Security Name ${runId}`
 const TICKER = `FAKETKR${runId.toUpperCase()}`
+
+function investmentAccountBody(
+  id: string,
+  type: string,
+  subtype: string | null,
+) {
+  return {
+    account_id: `${acctPrefix}-${id}`,
+    name: `Fake account ${id}`,
+    mask: '0002',
+    type,
+    subtype,
+  }
+}
 
 function toSecurity(x: FakeSecurity) {
   return {
@@ -233,7 +257,19 @@ function fakePlaid(items: Record<string, FakeItem>) {
       if (h instanceof Error) throw h
       const r = h ?? { accounts: [], holdings: [], securities: [] }
       return {
-        accounts: r.accounts.map((a) => ({ account_id: `${acctPrefix}-${a}` })),
+        accounts: [
+          ...r.accounts.map((a) => {
+            const known = item.accounts.find((x) => x.id === a)
+            return investmentAccountBody(
+              a,
+              known?.type ?? 'investment',
+              known?.subtype ?? 'brokerage',
+            )
+          }),
+          ...(r.extraAccounts ?? []).map((x) =>
+            investmentAccountBody(x.id, x.type, x.subtype),
+          ),
+        ],
         holdings: r.holdings.map((x) => ({
           account_id: `${acctPrefix}-${x.account}`,
           security_id: `${secPrefix}-${x.security}`,
@@ -266,6 +302,19 @@ function fakePlaid(items: Record<string, FakeItem>) {
       const slice = all.slice(call.offset, call.offset + serverMax)
       return {
         response: {
+          accounts: [
+            ...call.accountIds.map((a) => {
+              const known = item.accounts.find((x) => x.id === a)
+              return investmentAccountBody(
+                a,
+                known?.type ?? 'investment',
+                known?.subtype ?? 'brokerage',
+              )
+            }),
+            ...(item.tradesExtraAccounts ?? []).map((x) =>
+              investmentAccountBody(x.id, x.type, x.subtype),
+            ),
+          ],
           investment_transactions: slice.map(toInvTx),
           securities: (item.holdings instanceof Error
             ? []
@@ -472,6 +521,8 @@ describe('syncPlaid', () => {
       holdings: 0,
       tradesAdded: 0,
       tradesUpdated: 0,
+      accountsCreated: 0,
+      accountsSkipped: 0,
     })
 
     const accts = await db
@@ -1399,5 +1450,246 @@ describe('syncPlaid investments: errors and flags', () => {
     await run(client)
     expect(holdingsCalls).toHaveLength(0)
     expect(tradeCalls).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Accounts that only an investments response mentions
+// ---------------------------------------------------------------------------
+
+describe('syncPlaid investments: accounts missing from accounts/get', () => {
+  const institutionIdFor = async (n: string) => {
+    const [row] = await db
+      .select({ id: institutions.id })
+      .from(institutions)
+      .where(eq(institutions.name, `${instPrefix} ${n}`))
+    if (!row) throw new Error('institution not found')
+    return row.id
+  }
+
+  const oneTrade = (account: string): FakeTrade_ => ({
+    id: `t-${account}`,
+    account,
+    security: null,
+    type: 'cash',
+    subtype: 'interest',
+    amount: -1,
+  })
+
+  it('creates an account that only holdings lists, and saves the rest', async () => {
+    await makeItem('1')
+    const { client, tradeCalls } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          extraAccounts: [
+            { id: 'fresh', type: 'investment', subtype: 'crypto exchange' },
+          ],
+          securities: [sec('a', TICKER), sec('b', null, 'cryptocurrency')],
+          holdings: [holding('inv', 'a', 4), holding('fresh', 'b', 2)],
+        },
+        trades: (req) => req.accountIds.map((a) => oneTrade(a)),
+      },
+    })
+
+    const summary = await run(client, { only: 'investments' })
+    expect(summary).toMatchObject({
+      failed: 0,
+      holdings: 2,
+      accountsCreated: 1,
+      accountsSkipped: 0,
+    })
+
+    // Created under the item's institution, with the shared type mapping.
+    const [fresh] = await db
+      .select()
+      .from(accounts)
+      .where(eq(accounts.plaidAccountId, `${acctPrefix}-fresh`))
+    expect(fresh).toMatchObject({
+      institutionId: await institutionIdFor('1'),
+      type: 'crypto',
+      last4: '0002',
+    })
+    expect(await holdingRows('inv')).toHaveLength(1)
+    expect(await holdingRows('fresh')).toHaveLength(1)
+
+    // Trades then asked for the new account too.
+    expect(tradeCalls[0]?.accountIds.sort()).toEqual(['fresh', 'inv'])
+    expect(await tradeRows('fresh')).toHaveLength(1)
+
+    expect(output[0]).toBe(
+      `${instPrefix} 1: 1 accounts upserted, holdings 2 upserted, trades 2 added / 0 updated, ` +
+        '1 account created from investments (investment/crypto exchange)',
+    )
+    expect(output.at(-1)).toContain('1 accounts created from investments')
+
+    // A second run finds it in the database: nothing is created again.
+    output.length = 0
+    const again = await run(client, { only: 'investments' })
+    expect(again).toMatchObject({ failed: 0, accountsCreated: 0 })
+    expect(output[0]).not.toContain('created')
+    expect(
+      await db
+        .select()
+        .from(accounts)
+        .where(eq(accounts.plaidAccountId, `${acctPrefix}-fresh`)),
+    ).toHaveLength(1)
+  })
+
+  it('uses an existing account of another Plaid type instead of failing', async () => {
+    await makeItem('1')
+    // accounts/get returns it as "other", so it isn't in the investment map.
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [
+          invAccount('inv'),
+          { id: 'odd', type: 'other', subtype: null, mask: null, current: 10 },
+        ],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv', 'odd'],
+          securities: [sec('a', TICKER)],
+          holdings: [holding('inv', 'a', 1), holding('odd', 'a', 7)],
+        },
+      },
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary).toMatchObject({
+      failed: 0,
+      holdings: 2,
+      accountsCreated: 0,
+      accountsSkipped: 0,
+    })
+    expect((await holdingRows('odd'))[0]?.quantity).toBe('7.00000000')
+  })
+
+  it('skips one unusable account without failing the others', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    // This account already belongs to a different institution.
+    const [foreign] = await db
+      .insert(accounts)
+      .values({
+        institutionId: await institutionIdFor('2'),
+        plaidAccountId: `${acctPrefix}-foreign`,
+        name: 'Fake foreign account',
+        type: 'brokerage',
+      })
+      .returning({ id: accounts.id })
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          extraAccounts: [
+            { id: 'foreign', type: 'investment', subtype: 'ira' },
+          ],
+          securities: [sec('a', TICKER)],
+          holdings: [
+            holding('inv', 'a', 3),
+            holding('foreign', 'a', 9),
+            // Holding for an account the response never described.
+            holding('ghost', 'a', 1),
+          ],
+        },
+      },
+    })
+    const summary = await run(client, {
+      only: 'investments',
+      onlyInstitution: `${instPrefix} 1`,
+    })
+    expect(summary).toMatchObject({
+      failed: 0,
+      holdings: 1,
+      accountsCreated: 0,
+      accountsSkipped: 2,
+    })
+    expect(await holdingRows('inv')).toHaveLength(1)
+    // Nothing written for the other institution's account.
+    expect(
+      await db
+        .select()
+        .from(holdings)
+        .where(eq(holdings.accountId, foreign!.id)),
+    ).toHaveLength(0)
+    expect(output[0]).toContain(
+      '2 accounts skipped in investments (investment/ira, unknown/unknown)',
+    )
+    expect((await itemRow('1'))?.status).toBe('active')
+  })
+
+  it('handles the same cases in the trades response', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: { accounts: ['inv'], holdings: [], securities: [] },
+        tradesExtraAccounts: [
+          { id: 'tnew', type: 'investment', subtype: 'roth' },
+        ],
+        trades: () => [
+          oneTrade('inv'),
+          oneTrade('tnew'),
+          // Never described anywhere, so it can't be stored.
+          oneTrade('ghost'),
+        ],
+      },
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary).toMatchObject({
+      failed: 0,
+      tradesAdded: 2,
+      accountsCreated: 1,
+      accountsSkipped: 1,
+    })
+    expect(await tradeRows('inv')).toHaveLength(1)
+    expect(await tradeRows('tnew')).toHaveLength(1)
+    const [tnew] = await db
+      .select()
+      .from(accounts)
+      .where(eq(accounts.plaidAccountId, `${acctPrefix}-tnew`))
+    expect(tnew).toMatchObject({
+      institutionId: await institutionIdFor('1'),
+      type: 'retirement',
+    })
+    expect(output[0]).toContain(
+      '1 account created from investments (investment/roth)',
+    )
+    expect(output[0]).toContain(
+      '1 account skipped in investments (unknown/unknown)',
+    )
+  })
+
+  it('prints only safe labels for odd Plaid values', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          // Not a Plaid enum value: printed as "unknown", never echoed.
+          extraAccounts: [
+            {
+              id: `weird-${'x'.repeat(80)}`,
+              type: 'Bad Type!!',
+              subtype: null,
+            },
+          ],
+          securities: [sec('a', TICKER)],
+          holdings: [holding('inv', 'a', 1)],
+        },
+      },
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary.failed).toBe(0)
+    expect(summary.holdings).toBe(1)
+    // The odd account was created (it maps to "other"); its label is safe.
+    expect(output[0]).toContain('(unknown/unknown)')
+    expect(output[0]).not.toContain('Bad Type')
   })
 })
