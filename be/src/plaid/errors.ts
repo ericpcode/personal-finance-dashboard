@@ -35,6 +35,17 @@ export const ERROR_STATUS_CODES = new Set([
 ])
 
 /**
+ * Investments errors that raise an alert: the owner has to act (grant consent
+ * or re-link). The skip codes are not here on purpose: PRODUCTS_NOT_SUPPORTED,
+ * NO_INVESTMENT_ACCOUNTS and PRODUCT_NOT_READY are normal for banks without
+ * investment accounts, so they are printed but never alert.
+ */
+export const INVESTMENTS_ALERT_CODES = new Set([
+  'ADDITIONAL_CONSENT_REQUIRED',
+  ...ERROR_STATUS_CODES,
+])
+
+/**
  * Safe code for any thrown value. Reads only body.error_code (shape-checked),
  * never message, config, or response.
  */

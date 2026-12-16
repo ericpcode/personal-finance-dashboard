@@ -22,6 +22,7 @@ export const FIELD_LABELS = {
   failing: 'Institutions failing',
   total: 'Institutions total',
   attention: 'Need attention',
+  affected: 'Institutions affected',
   retries: 'Retries',
   invalidRules: 'Invalid rules skipped',
   synced: 'Institutions synced',
@@ -98,6 +99,12 @@ export const ALERTS = {
     title: 'A bank connection needs attention',
     hint: 'Re-link the institution (login required or error). Run npm run sync:plaid to see which one.',
     fields: ['attention', 'total'],
+  },
+  plaid_investments_unavailable: {
+    severity: 'P2',
+    title: 'Investments could not be loaded for an institution',
+    hint: 'Plaid needs the owner for investments (extra consent or a re-link). Run npm run sync:plaid -- --only investments and read the error code.',
+    fields: ['affected', 'total'],
   },
   sync_stale: {
     severity: 'P2',

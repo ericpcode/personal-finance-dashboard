@@ -17,6 +17,7 @@ const EXPECTED: Record<string, string[]> = {
     'backup_tokens_failed',
     'sync_partial_failure',
     'plaid_item_needs_attention',
+    'plaid_investments_unavailable',
     'sync_stale',
     'classify_errors',
   ],
@@ -34,7 +35,7 @@ describe('the alert catalog', () => {
       const ids = ALERT_IDS.filter((id) => ALERTS[id].severity === severity)
       expect(ids.sort()).toEqual([...EXPECTED[severity]!].sort())
     }
-    expect(ALERT_IDS).toHaveLength(13)
+    expect(ALERT_IDS).toHaveLength(14)
   })
 
   it('a single failed backup is P2, and only staleness is P1', () => {

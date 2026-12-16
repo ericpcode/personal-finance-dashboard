@@ -356,6 +356,7 @@ function run(
   extra: {
     onlyInstitution?: string
     only?: 'transactions' | 'investments'
+    logDiagnostics?: (line: string) => void
   } = {},
 ) {
   return syncPlaid({
@@ -523,6 +524,7 @@ describe('syncPlaid', () => {
       tradesUpdated: 0,
       accountsCreated: 0,
       accountsSkipped: 0,
+      investmentsAffected: 0,
     })
 
     const accts = await db
@@ -844,6 +846,7 @@ describe('syncPlaid', () => {
     await run(client)
     expect(output).toEqual([
       `${instPrefix} 1: 2 accounts upserted, transactions 1 added / 0 modified / 0 removed`,
+      'Investments item 1 of 2: not requested (NOT_IN_PRODUCTS)',
       `${instPrefix} 2: failed (INTERNAL_SERVER_ERROR)`,
       'Total: 1/2 institutions synced, 2 accounts upserted, transactions 1 added / 0 modified / 0 removed, holdings 0 upserted, trades 0 added / 0 updated, 1 failed',
     ])
@@ -1691,5 +1694,402 @@ describe('syncPlaid investments: accounts missing from accounts/get', () => {
     // The odd account was created (it maps to "other"); its label is safe.
     expect(output[0]).toContain('(unknown/unknown)')
     expect(output[0]).not.toContain('Bad Type')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Investments diagnostic lines
+// ---------------------------------------------------------------------------
+
+describe('syncPlaid investments: diagnostic lines', () => {
+  const diagLines = () => output.filter((l) => l.startsWith('Investments item'))
+  const chk: FakeAccount = {
+    id: 'chk',
+    type: 'depository',
+    subtype: 'checking',
+    mask: '0001',
+    current: 10,
+  }
+  const trade = (
+    account: string,
+    id: string,
+    amount: number | null,
+  ): FakeTrade_ => ({
+    id,
+    account,
+    security: null,
+    type: 'cash',
+    subtype: 'interest',
+    amount,
+  })
+
+  it('counts what Plaid returned, mapped, and dropped, per account', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [chk, invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          securities: [sec('a', TICKER), sec('b', `${TICKER}B`)],
+          holdings: [
+            holding('inv', 'a', 1),
+            holding('inv', 'b', 2),
+            // No quantity: dropped with a fixed reason.
+            holding('inv', 'b', null),
+          ],
+        },
+        trades: () => [
+          trade('inv', 'one', -1),
+          trade('inv', 'two', -2),
+          trade('inv', 'three', null),
+        ],
+      },
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary).toMatchObject({ holdings: 2, tradesAdded: 2, failed: 0 })
+    expect(diagLines()).toEqual([
+      'Investments item 1 of 1: securities returned 2',
+      'Investments item 1 of 1, account 2 of 2 (investment/brokerage): holdings returned 3, mapped 2, dropped 1 (no_quantity 1); securities 2; trades returned 3, mapped 2, dropped 1 (no_amount 1)',
+    ])
+  })
+
+  it('tells an empty Plaid response from an account Plaid did not list', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [
+          chk,
+          invAccount('listed'),
+          { ...invAccount('absent'), subtype: 'ira' },
+        ],
+        products: ['investments'],
+        // Listed with no positions, and one account missing altogether.
+        holdings: { accounts: ['listed'], holdings: [], securities: [] },
+      },
+    })
+    await run(client, { only: 'investments' })
+    expect(diagLines()).toEqual([
+      'Investments item 1 of 1: securities returned 0',
+      'Investments item 1 of 1, account 2 of 3 (investment/brokerage): holdings returned 0, mapped 0, dropped 0; securities 0; trades returned 0, mapped 0, dropped 0',
+      'Investments item 1 of 1, account 3 of 3 (investment/ira): not in holdings response; trades returned 0, mapped 0, dropped 0',
+    ])
+  })
+
+  it('counts holdings dropped for an account Plaid never listed', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          securities: [sec('a', TICKER)],
+          holdings: [holding('inv', 'a', 1), holding('ghost', 'a', 5)],
+        },
+      },
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary.accountsSkipped).toBe(1)
+    expect(diagLines()).toEqual([
+      'Investments item 1 of 1: securities returned 1',
+      'Investments item 1 of 1, account 1 of 2 (investment/brokerage): holdings returned 1, mapped 1, dropped 0; securities 1; trades returned 0, mapped 0, dropped 0',
+      'Investments item 1 of 1, account 2 of 2 (unknown/unknown): holdings returned 1, mapped 0, dropped 1 (account_not_listed 1); securities 1; trades not requested',
+    ])
+  })
+
+  it('counts holdings dropped because their account could not be used', async () => {
+    await makeItem('1')
+    const otherInstitution = await makeItem('2')
+    await db.insert(accounts).values({
+      institutionId: otherInstitution,
+      plaidAccountId: `${acctPrefix}-foreign`,
+      name: 'Fake foreign account',
+      type: 'brokerage',
+    })
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          extraAccounts: [
+            { id: 'foreign', type: 'investment', subtype: 'ira' },
+          ],
+          securities: [sec('a', TICKER)],
+          holdings: [holding('inv', 'a', 3), holding('foreign', 'a', 9)],
+        },
+      },
+    })
+    await run(client, {
+      only: 'investments',
+      onlyInstitution: `${instPrefix} 1`,
+    })
+    expect(diagLines()).toContain(
+      'Investments item 1 of 1, account 2 of 2 (investment/ira): holdings returned 1, mapped 0, dropped 1 (account_skipped 1); securities 1; trades not requested',
+    )
+  })
+
+  it('counts trades dropped for an account nobody described', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: { accounts: ['inv'], holdings: [], securities: [] },
+        trades: () => [trade('inv', 'one', -1), trade('ghost', 'two', -1)],
+      },
+    })
+    await run(client, { only: 'investments' })
+    expect(diagLines()).toContain(
+      'Investments item 1 of 1, account 2 of 2 (unknown/unknown): not in holdings response; trades returned 1, mapped 0, dropped 1 (account_skipped 1)',
+    )
+  })
+
+  it('says when an item does not have investments, and says nothing with --only transactions', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: { accounts: [chk], products: ['transactions'] },
+    })
+    await run(client)
+    expect(diagLines()).toEqual([
+      'Investments item 1 of 1: not requested (NOT_IN_PRODUCTS)',
+    ])
+
+    output = []
+    const withInv = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+      },
+    })
+    await run(withInv.client, { only: 'transactions' })
+    expect(diagLines()).toEqual([])
+  })
+
+  it('numbers items by position and prints nothing for an item that failed early', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    await makeItem('3')
+    const inv: FakeItem = {
+      accounts: [invAccount('inv')],
+      products: ['investments'],
+      holdings: { accounts: ['inv'], holdings: [], securities: [] },
+    }
+    const { client } = fakePlaid({
+      [tokenFor('1')]: inv,
+      [tokenFor('2')]: {
+        accounts: [],
+        accountsError: new FakePlaidError('INTERNAL_SERVER_ERROR'),
+      },
+      [tokenFor('3')]: { accounts: [chk], products: ['transactions'] },
+    })
+    await run(client, { only: 'investments' })
+    expect(diagLines().map((l) => l.split(':')[0])).toEqual([
+      'Investments item 1 of 3',
+      'Investments item 1 of 3, account 1 of 1 (investment/brokerage)',
+      'Investments item 3 of 3',
+    ])
+  })
+
+  it('sends the lines to logDiagnostics when it is given', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: { accounts: [chk], products: ['transactions'] },
+    })
+    const seen: string[] = []
+    await run(client, { logDiagnostics: (l) => seen.push(l) })
+    expect(seen).toEqual([
+      'Investments item 1 of 1: not requested (NOT_IN_PRODUCTS)',
+    ])
+    expect(diagLines()).toEqual([])
+  })
+
+  describe('error codes', () => {
+    const failing = (code: string): FakeItem => ({
+      accounts: [invAccount('inv')],
+      products: ['investments'],
+      holdings: new FakePlaidError(code),
+    })
+
+    it.each([
+      'ADDITIONAL_CONSENT_REQUIRED',
+      'INVALID_ACCESS_TOKEN',
+      'ACCESS_NOT_GRANTED',
+    ])('prints %s as failed and counts the item as affected', async (code) => {
+      await makeItem('1')
+      const { client } = fakePlaid({ [tokenFor('1')]: failing(code) })
+      const summary = await run(client, { only: 'investments' })
+      expect(diagLines()).toContain(
+        `Investments item 1 of 1: holdings failed (${code})`,
+      )
+      expect(summary).toMatchObject({ failed: 1, investmentsAffected: 1 })
+    })
+
+    it.each([
+      'PRODUCTS_NOT_SUPPORTED',
+      'NO_INVESTMENT_ACCOUNTS',
+      'PRODUCT_NOT_READY',
+    ])('prints %s as skipped, never as affected', async (code) => {
+      await makeItem('1')
+      const { client } = fakePlaid({ [tokenFor('1')]: failing(code) })
+      const summary = await run(client, { only: 'investments' })
+      expect(diagLines()).toContain(
+        `Investments item 1 of 1: holdings skipped (${code})`,
+      )
+      expect(summary).toMatchObject({ failed: 0, investmentsAffected: 0 })
+    })
+
+    it('an ordinary failure is printed but not affected', async () => {
+      await makeItem('1')
+      const { client } = fakePlaid({
+        [tokenFor('1')]: failing('INTERNAL_SERVER_ERROR'),
+      })
+      const summary = await run(client, { only: 'investments' })
+      expect(diagLines()).toContain(
+        'Investments item 1 of 1: holdings failed (INTERNAL_SERVER_ERROR)',
+      )
+      expect(summary).toMatchObject({ failed: 1, investmentsAffected: 0 })
+    })
+
+    it('a trades failure prints its code and counts the item once', async () => {
+      await makeItem('1')
+      const { client } = fakePlaid({
+        [tokenFor('1')]: {
+          ...failing('ADDITIONAL_CONSENT_REQUIRED'),
+          holdings: { accounts: ['inv'], holdings: [], securities: [] },
+          trades: () => {
+            throw new FakePlaidError('ADDITIONAL_CONSENT_REQUIRED')
+          },
+        },
+      })
+      const summary = await run(client, { only: 'investments' })
+      expect(diagLines()).toContain(
+        'Investments item 1 of 1: trades failed (ADDITIONAL_CONSENT_REQUIRED)',
+      )
+      expect(summary.investmentsAffected).toBe(1)
+    })
+
+    it('both calls failing still counts the item once', async () => {
+      await makeItem('1')
+      const { client } = fakePlaid({
+        [tokenFor('1')]: {
+          ...failing('ADDITIONAL_CONSENT_REQUIRED'),
+          trades: () => {
+            throw new FakePlaidError('ADDITIONAL_CONSENT_REQUIRED')
+          },
+        },
+      })
+      const summary = await run(client, { only: 'investments' })
+      expect(summary.investmentsAffected).toBe(1)
+      expect(diagLines()).toEqual([
+        'Investments item 1 of 1: holdings failed (ADDITIONAL_CONSENT_REQUIRED)',
+        'Investments item 1 of 1: trades failed (ADDITIONAL_CONSENT_REQUIRED)',
+      ])
+    })
+  })
+
+  describe('replacing stored rows with none', () => {
+    const state: FakeHoldingsResult = {
+      accounts: ['inv'],
+      securities: [sec('a', TICKER), sec('b', `${TICKER}B`)],
+      holdings: [holding('inv', 'a', 1), holding('inv', 'b', 2)],
+    }
+    const item = (): FakeItem => ({
+      accounts: [invAccount('inv')],
+      products: ['investments'],
+      holdings: state,
+    })
+
+    it('says so, without changing what is stored', async () => {
+      await makeItem('1')
+      state.holdings = [holding('inv', 'a', 1), holding('inv', 'b', 2)]
+      const { client } = fakePlaid({ [tokenFor('1')]: item() })
+      await run(client, { only: 'investments' })
+      expect(diagLines().join('\n')).not.toContain('replaced')
+      expect(await holdingRows('inv')).toHaveLength(2)
+
+      // Same day, and Plaid now returns nothing for the account.
+      state.holdings = []
+      output = []
+      await run(client, { only: 'investments' })
+      expect(diagLines()).toContain(
+        'Investments item 1 of 1, account 1 of 1 (investment/brokerage): holdings returned 0, mapped 0, dropped 0; securities 0; trades returned 0, mapped 0, dropped 0; replaced 2 stored rows with 0',
+      )
+      // Behavior is unchanged: today's rows are gone.
+      expect(await holdingRows('inv')).toHaveLength(0)
+
+      // Nothing stored any more, so nothing to say.
+      output = []
+      await run(client, { only: 'investments' })
+      expect(diagLines().join('\n')).not.toContain('replaced')
+    })
+
+    it('does not say it when some rows replace the old ones', async () => {
+      await makeItem('1')
+      state.holdings = [holding('inv', 'a', 1), holding('inv', 'b', 2)]
+      const { client } = fakePlaid({ [tokenFor('1')]: item() })
+      await run(client, { only: 'investments' })
+      state.holdings = [holding('inv', 'a', 1)]
+      output = []
+      await run(client, { only: 'investments' })
+      expect(diagLines().join('\n')).not.toContain('replaced')
+      expect(await holdingRows('inv')).toHaveLength(1)
+    })
+
+    it('says "1 stored row" for one row', async () => {
+      await makeItem('1')
+      state.holdings = [holding('inv', 'a', 1)]
+      const { client } = fakePlaid({ [tokenFor('1')]: item() })
+      await run(client, { only: 'investments' })
+      state.holdings = []
+      output = []
+      await run(client, { only: 'investments' })
+      expect(diagLines().join('\n')).toContain('replaced 1 stored row with 0')
+    })
+  })
+
+  it('prints only fixed words, numbers, positions, and Plaid enum labels', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [chk, invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          // A type that is not a Plaid enum value prints as "unknown".
+          extraAccounts: [
+            {
+              id: `weird-${'x'.repeat(80)}`,
+              type: 'Bad Type!',
+              subtype: 'x y z',
+            },
+          ],
+          securities: [sec('a', TICKER)],
+          holdings: [
+            holding('inv', 'a', 1),
+            holding('inv', 'a', null),
+            holding('ghost', 'a', 3),
+          ],
+        },
+        trades: () => [trade('inv', 'one', null)],
+      },
+    })
+    await run(client, { only: 'investments' })
+    const grammar =
+      /^Investments item \d+ of \d+(, account \d+ of \d+ \([a-z0-9 _-]+\/[a-z0-9 _-]+\))?: [A-Za-z0-9 ,;()_]+$/
+    expect(diagLines().length).toBeGreaterThan(2)
+    for (const line of diagLines()) expect(line).toMatch(grammar)
+    const text = diagLines().join('\n')
+    for (const secret of [
+      instPrefix,
+      'Fake',
+      '0001',
+      '0002',
+      'weird',
+      'Bad Type',
+    ]) {
+      expect(text).not.toContain(secret)
+    }
   })
 })
