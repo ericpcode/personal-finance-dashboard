@@ -338,14 +338,18 @@ describe('which scripts are guarded (source check)', () => {
     },
   )
 
-  it.each(['scripts/backupDb.ts', 'scripts/backupTokens.ts'])(
-    '%s starts main only through runGuardedCli',
-    (file) => {
-      const source = read(file)
-      expect(source).toMatch(/^void runGuardedCli\(main, /m)
-      expect(source).not.toMatch(/\brunCli\(/)
-    },
-  )
+  it('scripts/backupDb.ts starts main only through runGuardedCli', () => {
+    const source = read('scripts/backupDb.ts')
+    expect(source).toMatch(/^void runGuardedCli\(main, /m)
+    expect(source).not.toMatch(/\brunCli\(/)
+  })
+
+  it('scripts/backupTokens.ts is exempt: the token files live on the PC', () => {
+    // It must not ask the guard, so it runs whatever the active runner is.
+    const source = read('scripts/backupTokens.ts')
+    expect(source).not.toMatch(/^import .*runnerGuard/m)
+    expect(source).not.toMatch(/\brunGuarded(Cli)?\(/)
+  })
 
   it.each([
     'scripts/syncPlaid.ts',

@@ -13,6 +13,8 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { chmod } from 'node:fs/promises'
 import { PassThrough, Readable, Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { safeErrorMessage } from '../scripts/backup/cli.js'
@@ -20,8 +22,11 @@ import { backupDatabase, PG_DUMP_SCRIPT } from '../scripts/backup/dbBackup.js'
 import { checkDbBackup, parseCounts } from '../scripts/backup/dbRestoreCheck.js'
 import {
   assertLocalDocker,
+  describeLocalExit,
   dockerEnv,
   isLocalDockerEndpoint,
+  localPgDumpEnv,
+  spawnProcess,
   type ProcessHandle,
   type Spawner,
   withSslRootCert,
@@ -48,6 +53,7 @@ import {
   loadEnv,
   requireBackupEncryptionKey,
   requirePgDockerImage,
+  requirePgDumpMode,
 } from '../src/config/env.js'
 import {
   decryptFileToBuffer,
@@ -568,6 +574,251 @@ describe('backup:db', () => {
     ])
     expect(output.at(-1)).toMatch(/deleted 1 older/)
   })
+})
+
+// ------------------------------------------------- backup:db, pg_dump local
+
+describe('PG_DUMP_MODE', () => {
+  it('is optional for loadEnv, even when malformed', () => {
+    expect(() => loadEnv({ PG_DUMP_MODE: 'banana' })).not.toThrow()
+  })
+
+  it('defaults to docker; accepts docker and local, with spaces', () => {
+    expect(requirePgDumpMode(loadEnv({}))).toBe('docker')
+    expect(requirePgDumpMode(loadEnv({ PG_DUMP_MODE: '' }))).toBe('docker')
+    expect(requirePgDumpMode(loadEnv({ PG_DUMP_MODE: 'docker' }))).toBe(
+      'docker',
+    )
+    expect(requirePgDumpMode(loadEnv({ PG_DUMP_MODE: ' local ' }))).toBe(
+      'local',
+    )
+  })
+
+  it('anything else is an error that names the variable, not the value', () => {
+    for (const bad of ['Local', 'LOCAL', 'native', 'sh -c x', '1']) {
+      const error = (() => {
+        try {
+          requirePgDumpMode(loadEnv({ PG_DUMP_MODE: bad }))
+        } catch (e) {
+          return e as Error
+        }
+        return null
+      })()
+      expect(error?.message, bad).toBe('PG_DUMP_MODE must be docker or local')
+      // So the backup scripts will print it (see safeErrorMessage).
+      expect(safeErrorMessage(error, 'fallback')).toBe(error?.message)
+    }
+  })
+})
+
+describe('localPgDumpEnv and describeLocalExit', () => {
+  it('keeps only a short allowlist, plus DATABASE_URL', () => {
+    const env = localPgDumpEnv(
+      {
+        PATH: '/usr/bin',
+        HOME: '/home/node',
+        TZ: 'America/New_York',
+        LANG: 'C.UTF-8',
+        SSL_CERT_FILE: '/etc/ssl/certs/ca-certificates.crt',
+        DATABASE_URL: 'postgres://old@h/db',
+        BACKUP_ENCRYPTION_KEY: KEY_B64,
+        TOKEN_ENCRYPTION_KEY: OTHER_KEY_B64,
+        PLAID_SECRET: 'fake-plaid-secret',
+        API_TOKEN: 'fake-api-token',
+        DISCORD_WEBHOOK_URL: 'https://discord.com/api/webhooks/1/fake',
+        PGPASSWORD: 'fake-pgpassword',
+        PGHOST: 'other-host.example',
+        JOBS_RUNNER_ID: 'container',
+      },
+      'postgres://new@h/db',
+    )
+    expect(env).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/home/node',
+      TZ: 'America/New_York',
+      LANG: 'C.UTF-8',
+      SSL_CERT_FILE: '/etc/ssl/certs/ca-certificates.crt',
+      DATABASE_URL: 'postgres://new@h/db',
+    })
+  })
+
+  it('has fixed messages only, and stderr is matched but never printed', () => {
+    const secret = `connection to ${FAKE_DB_URL} failed`
+    expect(describeLocalExit('pg_dump', 127, secret)).toBe(
+      'pg_dump failed: pg_dump was not found on PATH (is the Postgres client installed?)',
+    )
+    expect(
+      describeLocalExit(
+        'pg_dump',
+        1,
+        `pg_dump: error: aborting because of server version mismatch ${secret}`,
+      ),
+    ).toBe(
+      "pg_dump failed: its version is older than the database server's (rebuild the image with a newer PG_MAJOR)",
+    )
+    for (const code of [1, 2, 137]) {
+      const message = describeLocalExit('pg_dump', code, secret)
+      expect(message).toBe(`pg_dump failed (exit code ${code}; details hidden)`)
+      expect(message).not.toContain('fake')
+    }
+  })
+})
+
+const HAS_SH = spawnSync('sh', ['-c', 'true'], { stdio: 'ignore' }).status === 0
+
+describe('backup:db with PG_DUMP_MODE=local', () => {
+  function run(spawner: Spawner, now = new Date('2026-12-15T03:00:00Z')) {
+    return backupDatabase({
+      databaseUrl: FAKE_DB_URL,
+      image: '',
+      mode: 'local',
+      dir,
+      key: KEY,
+      keep: 14,
+      now,
+      spawner,
+      baseEnv: {
+        PATH: '/usr/bin',
+        HOME: '/home/node',
+        DATABASE_URL: FAKE_DB_URL,
+        BACKUP_ENCRYPTION_KEY: KEY_B64,
+        TOKEN_ENCRYPTION_KEY: OTHER_KEY_B64,
+        PLAID_SECRET: 'fake-plaid-secret',
+        API_TOKEN: 'fake-api-token',
+        DISCORD_WEBHOOK_URL: 'https://discord.com/api/webhooks/1/fake-token',
+        PGPASSWORD: 'fake-pgpassword',
+      },
+      log,
+    })
+  }
+
+  it('runs the same shell line directly, with no docker, and encrypts the dump', async () => {
+    const { spawner, calls } = fakeSpawner(() => ({ stdout: FAKE_DUMP }))
+    const result = await run(spawner)
+
+    expect(path.basename(result.file)).toBe('db-20261215T030000Z.dump.enc')
+    expect(await decryptFileToBuffer(result.file, KEY)).toEqual(FAKE_DUMP)
+    expect(calls).toHaveLength(1)
+    const [call] = calls
+    expect(call?.command).toBe('sh')
+    expect(call?.args).toEqual(['-c', PG_DUMP_SCRIPT])
+    // The URL goes only through the environment, with sslrootcert added.
+    expect(call?.args.join(' ')).not.toContain(FAKE_PASSWORD)
+    expect(call?.env).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/home/node',
+      DATABASE_URL: `${FAKE_DB_URL}&sslrootcert=system`,
+    })
+    expect(output).toContain('Running pg_dump...')
+    expectNoSecrets(output)
+  })
+
+  it('writes nothing when pg_dump fails, and prints only a fixed message', async () => {
+    const { spawner } = fakeSpawner(() => ({
+      stdout: 'partial',
+      code: 1,
+      stderr: `connection to ${FAKE_DB_URL} failed`,
+    }))
+    const error = await errorOf(run(spawner))
+    expect(error.message).toBe('pg_dump failed (exit code 1; details hidden)')
+    expect(await readdir(dir)).toEqual([])
+    expectNoSecrets([...output, error.message])
+  })
+
+  it('says so when the client is older than the server, without printing stderr', async () => {
+    const { spawner } = fakeSpawner(() => ({
+      code: 1,
+      stderr: `pg_dump: error: aborting because of server version mismatch (${FAKE_DB_URL})`,
+    }))
+    const error = await errorOf(run(spawner))
+    expect(error.message).toContain('newer PG_MAJOR')
+    expect(await readdir(dir)).toEqual([])
+    expectNoSecrets([...output, error.message])
+  })
+
+  it('explains a missing pg_dump, and writes nothing for empty output', async () => {
+    const missing = fakeSpawner(() => ({ code: 127 }))
+    await expect(run(missing.spawner)).rejects.toThrow(
+      /pg_dump was not found on PATH/,
+    )
+    const empty = fakeSpawner(() => ({}))
+    await expect(run(empty.spawner)).rejects.toThrow(/no output/)
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('docker mode is still the default when no mode is given', async () => {
+    const { spawner, calls } = fakeSpawner(() => ({ stdout: FAKE_DUMP }))
+    await backupDatabase({
+      databaseUrl: FAKE_DB_URL,
+      image: 'postgres:18',
+      dir,
+      key: KEY,
+      keep: 14,
+      now: new Date('2026-12-15T03:00:00Z'),
+      spawner,
+      baseEnv: { PATH: '/bin' },
+      log,
+    })
+    expect(calls[0]?.command).toBe('docker')
+  })
+
+  // A real process: sh runs a stand-in pg_dump found through PATH. Skipped
+  // where there is no sh (a plain Windows shell; Git Bash has one).
+  it.skipIf(!HAS_SH)(
+    'a real sh runs pg_dump from PATH with only the allowed environment',
+    async () => {
+      const bin = path.join(dir, 'bin')
+      const seen = path.join(dir, 'seen.txt')
+      await mkdir(bin)
+      const fake = path.join(bin, 'pg_dump')
+      await writeFile(
+        fake,
+        [
+          '#!/bin/sh',
+          // Record the arguments and which sensitive variables are present.
+          `printf '%s\\n' "$@" > '${seen}'`,
+          `env | sort | grep -E '^(DATABASE_URL|BACKUP_ENCRYPTION_KEY|TOKEN_ENCRYPTION_KEY|API_TOKEN|DISCORD_WEBHOOK_URL|PGPASSWORD|PLAID_SECRET)=' | sed 's/=.*//' >> '${seen}'`,
+          "printf 'PGDMP fake dump bytes'",
+          '',
+        ].join('\n'),
+      )
+      await chmod(fake, 0o755)
+      const result = await backupDatabase({
+        databaseUrl: FAKE_DB_URL,
+        image: '',
+        mode: 'local',
+        dir: path.join(dir, 'out'),
+        key: KEY,
+        keep: 14,
+        now: new Date('2026-12-15T03:00:00Z'),
+        spawner: spawnProcess,
+        baseEnv: {
+          PATH: `${bin}${path.delimiter}${process.env.PATH ?? '/usr/bin:/bin'}`,
+          BACKUP_ENCRYPTION_KEY: KEY_B64,
+          TOKEN_ENCRYPTION_KEY: OTHER_KEY_B64,
+          API_TOKEN: 'fake-api-token',
+          DISCORD_WEBHOOK_URL: 'https://discord.com/api/webhooks/1/fake',
+          PGPASSWORD: 'fake-pgpassword',
+          PLAID_SECRET: 'fake-plaid-secret',
+        },
+        log,
+      })
+      expect((await decryptFileToBuffer(result.file, KEY)).toString()).toBe(
+        'PGDMP fake dump bytes',
+      )
+      const recorded = (await readFile(seen, 'utf8')).trim().split('\n')
+      expect(recorded).toEqual([
+        '--format=custom',
+        '--no-owner',
+        '--no-privileges',
+        // The URL is the last argument (the shell expanded it); the only
+        // variable that reached pg_dump is DATABASE_URL.
+        `${FAKE_DB_URL}&sslrootcert=system`,
+        'DATABASE_URL',
+      ])
+      expectNoSecrets(output)
+    },
+  )
 })
 
 // ---------------------------------------------------------------- tokens

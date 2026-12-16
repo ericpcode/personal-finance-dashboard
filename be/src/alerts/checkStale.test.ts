@@ -41,6 +41,7 @@ function setup(o: {
   db?: StaleCheckDb | null
   limits?: StaleCheckOptions['limits']
   listBackups?: StaleCheckOptions['listBackups']
+  expectedKinds?: StaleCheckOptions['expectedKinds']
   env?: Record<string, string>
 }) {
   const now = o.now ?? WEDNESDAY
@@ -64,6 +65,7 @@ function setup(o: {
       listBackups: o.listBackups ?? (async (kind) => names[kind]),
       db: o.db === null ? undefined : (o.db ?? okDb()),
       limits: o.limits ?? {},
+      expectedKinds: o.expectedKinds,
       alerter,
       log: (l) => logs.push(l),
     })
@@ -339,5 +341,62 @@ describe('de-duplication and leaks', () => {
     expect(everything).not.toContain('.tokens.enc')
     expect(everything).not.toContain('discord.com')
     expect(everything).not.toContain('/home')
+  })
+})
+
+describe('expected backup kinds (the jobs container has no token files)', () => {
+  const dbOnly = { db: true, tokens: false }
+
+  it('db only: no token backups at all is healthy, and the line says so', async () => {
+    const t = setup({
+      names: { db: backupNames(WEDNESDAY, DAY_MS, DAY_MS).db, tokens: [] },
+      expectedKinds: dbOnly,
+    })
+    expect(await t.run()).toEqual({ raised: [], skippedDatabase: false })
+    expect(t.sent).toEqual([])
+    expect(t.logs).toContain(
+      'Check: newest backup: database 1 days, tokens not checked',
+    )
+  })
+
+  it('db only: the token files are never even listed', async () => {
+    const asked: string[] = []
+    const t = setup({
+      expectedKinds: dbOnly,
+      listBackups: async (kind) => {
+        asked.push(kind)
+        return backupNames(WEDNESDAY, DAY_MS, DAY_MS)[kind]
+      },
+    })
+    await t.run()
+    expect(asked).toEqual(['db'])
+  })
+
+  it('db only: a stale or missing database backup still alerts, naming only the database', async () => {
+    const t = setup({
+      names: { db: [], tokens: backupNames(WEDNESDAY, DAY_MS, DAY_MS).tokens },
+      expectedKinds: dbOnly,
+    })
+    expect((await t.run()).raised).toEqual(['backup_stale'])
+    const body = t.sent[0]!
+    expect(body).toContain('"value":"database"')
+    expect(body).not.toContain('database and tokens')
+  })
+
+  it('tokens only: the database backup is not judged', async () => {
+    const t = setup({
+      names: { db: [], tokens: backupNames(WEDNESDAY, DAY_MS, DAY_MS).tokens },
+      expectedKinds: { db: false, tokens: true },
+    })
+    expect((await t.run()).raised).toEqual([])
+    expect(t.logs).toContain(
+      'Check: newest backup: database not checked, tokens 1 days',
+    )
+  })
+
+  it('not given: both kinds are expected, as before', async () => {
+    const t = setup({ names: { db: [], tokens: [] } })
+    expect((await t.run()).raised).toEqual(['backup_stale'])
+    expect(t.sent[0]).toContain('database and tokens')
   })
 })

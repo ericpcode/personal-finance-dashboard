@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ALL_KINDS_EXPECTED,
   ageMs,
   atLimitWarning,
   BACKUP_STALE_DAYS,
@@ -10,6 +11,7 @@ import {
   isMonday,
   newestBackupTime,
   parseBackupTime,
+  parseExpectedKinds,
   parsePositiveInt,
   percentUsed,
   SYNC_STALE_HOURS,
@@ -289,5 +291,96 @@ describe('helpers', () => {
     expect(wholeDays(DAY_MS - 1)).toBe(0)
     expect(wholeDays(DAY_MS)).toBe(1)
     expect(wholeDays(3.9 * DAY_MS)).toBe(3)
+  })
+})
+
+describe('parseExpectedKinds (BACKUP_KINDS_EXPECTED)', () => {
+  it('no value (or only spaces) expects both kinds, with nothing ignored', () => {
+    for (const raw of [undefined, '', '   ']) {
+      expect(parseExpectedKinds(raw)).toEqual({
+        expected: ALL_KINDS_EXPECTED,
+        ignored: false,
+      })
+    }
+  })
+
+  it('accepts db, tokens, or both, in any order, with spaces', () => {
+    const cases: [string, { db: boolean; tokens: boolean }][] = [
+      ['db', { db: true, tokens: false }],
+      ['tokens', { db: false, tokens: true }],
+      ['db,tokens', { db: true, tokens: true }],
+      ['tokens,db', { db: true, tokens: true }],
+      [' db , tokens ', { db: true, tokens: true }],
+      ['db,db', { db: true, tokens: false }],
+    ]
+    for (const [raw, expected] of cases) {
+      expect(parseExpectedKinds(raw), raw).toEqual({ expected, ignored: false })
+    }
+  })
+
+  it('anything else is ignored and expects both, so a typo can only add checks', () => {
+    for (const raw of [
+      'database',
+      'DB',
+      'db;tokens',
+      'db,',
+      ',db',
+      'db,,tokens',
+      'none',
+      'db tokens',
+      '0',
+      'false',
+    ]) {
+      expect(parseExpectedKinds(raw), raw).toEqual({
+        expected: ALL_KINDS_EXPECTED,
+        ignored: true,
+      })
+    }
+  })
+})
+
+describe('checkBackups with expected kinds', () => {
+  const old = BACKUP_STALE_DAYS * DAY_MS + DAY_MS
+  const dbOnly = { db: true, tokens: false }
+  const tokensOnly = { db: false, tokens: true }
+
+  it('a kind that is not expected is never stale, even with no files', () => {
+    expect(
+      checkBackups({ db: FRESH.db, tokens: [] }, NOW, dbOnly),
+    ).toMatchObject({ staleKind: null, staleAgeDays: null })
+    expect(
+      checkBackups({ db: [], tokens: FRESH.tokens }, NOW, tokensOnly),
+    ).toMatchObject({ staleKind: null, staleAgeDays: null })
+  })
+
+  it('an expected kind is still checked: missing or old means stale', () => {
+    expect(checkBackups({ db: [], tokens: [] }, NOW, dbOnly).staleKind).toBe(
+      'database',
+    )
+    expect(
+      checkBackups({ db: [name('db', old)], tokens: [] }, NOW, dbOnly),
+    ).toMatchObject({ staleKind: 'database', staleAgeDays: 15 })
+    expect(
+      checkBackups({ db: [], tokens: [name('tokens', old)] }, NOW, tokensOnly),
+    ).toMatchObject({ staleKind: 'tokens', staleAgeDays: 15 })
+  })
+
+  it('an old unexpected kind does not make the alert name it, or set the age', () => {
+    const result = checkBackups(
+      { db: [name('db', old)], tokens: [name('tokens', 3 * old)] },
+      NOW,
+      dbOnly,
+    )
+    expect(result.staleKind).toBe('database')
+    expect(result.staleAgeDays).toBe(15)
+  })
+
+  it('defaults to both kinds', () => {
+    expect(checkBackups({ db: [], tokens: [] }, NOW).staleKind).toBe(
+      'database and tokens',
+    )
+    expect(
+      checkBackups({ db: [], tokens: [] }, NOW, ALL_KINDS_EXPECTED),
+    ).toEqual(checkBackups({ db: [], tokens: [] }, NOW))
   })
 })

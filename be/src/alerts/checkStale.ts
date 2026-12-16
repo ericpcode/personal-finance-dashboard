@@ -23,7 +23,9 @@ import {
   checkSyncStaleness,
   isMonday,
   percentUsed,
+  ALL_KINDS_EXPECTED,
   type BackupFileKind,
+  type ExpectedKinds,
   type SyncRunRow,
 } from './stale.js'
 
@@ -38,6 +40,8 @@ export interface StaleCheckOptions {
   timeZone: string
   /** File names of one kind of backup (never contents). [] if none or no folder. */
   listBackups(kind: BackupFileKind): Promise<string[]>
+  /** Which backup kinds to expect. Defaults to both (database and tokens). */
+  expectedKinds?: ExpectedKinds
   /** Absent when no database is configured: the database checks are skipped. */
   db?: StaleCheckDb
   limits: { storageMb?: number; plaidItems?: number }
@@ -67,19 +71,21 @@ export async function runStaleCheck(
   }
 
   // 1. Backups: from file names only.
+  const expected = o.expectedKinds ?? ALL_KINDS_EXPECTED
   let names = { db: [] as string[], tokens: [] as string[] }
   try {
     names = {
-      db: await o.listBackups('db'),
-      tokens: await o.listBackups('tokens'),
+      db: expected.db ? await o.listBackups('db') : [],
+      tokens: expected.tokens ? await o.listBackups('tokens') : [],
     }
   } catch {
     // An unreadable folder is the same as no backups.
   }
-  const backups = checkBackups(names, o.now)
-  const age = (d: number | null) => (d === null ? 'none' : `${d} days`)
+  const backups = checkBackups(names, o.now, expected)
+  const age = (d: number | null, isExpected: boolean) =>
+    !isExpected ? 'not checked' : d === null ? 'none' : `${d} days`
   o.log(
-    `Check: newest backup: database ${age(backups.ageDays.database)}, tokens ${age(backups.ageDays.tokens)}`,
+    `Check: newest backup: database ${age(backups.ageDays.database, expected.db)}, tokens ${age(backups.ageDays.tokens, expected.tokens)}`,
   )
   if (backups.staleKind) {
     await raise('backup_stale', {

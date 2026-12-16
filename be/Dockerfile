@@ -11,6 +11,7 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
+COPY scripts ./scripts
 RUN npm run build
 
 FROM ${NODE_IMAGE} AS deps
@@ -26,9 +27,10 @@ WORKDIR /app
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 # Only the migration list (meta/_journal.json) is read, at startup, to say if
-# the database is behind. The image never runs migrations.
-COPY --chown=node:node migrations ./migrations
+# the database is behind. The image never runs migrations. The compiled code
+# looks for it two folders above its own (dist/src/db -> dist/migrations).
+COPY --chown=node:node migrations ./dist/migrations
 COPY --chown=node:node package.json ./
 USER node
 EXPOSE 3000
-CMD ["node", "dist/index.js"]
+CMD ["node", "dist/src/index.js"]

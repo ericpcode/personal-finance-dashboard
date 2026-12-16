@@ -3,7 +3,9 @@
  *
  *   npm run backup:db [-- --keep 14]
  *
- * Needs Docker, DATABASE_URL, and BACKUP_ENCRYPTION_KEY. Writes
+ * Needs DATABASE_URL, BACKUP_ENCRYPTION_KEY, and either Docker (the default,
+ * PG_DUMP_MODE=docker) or pg_dump on PATH (PG_DUMP_MODE=local, as in the jobs
+ * container). Writes
  * BACKUP_DIR/db-<UTC timestamp>.dump.enc (BACKUP_DIR defaults to
  * %USERPROFILE%\finance-backups and must be outside the repo), then keeps the
  * newest --keep backups. See backup/dbBackup.ts.
@@ -14,6 +16,7 @@ import {
   requireBackupEncryptionKey,
   requireDatabaseUrl,
   requirePgDockerImage,
+  requirePgDumpMode,
 } from '../src/config/env.js'
 import { stampedLog } from '../src/logging/timestamp.js'
 import { runGuardedCli } from './backup/cli.js'
@@ -44,13 +47,16 @@ async function main(): Promise<number> {
   const env = loadEnv()
   const key = requireBackupEncryptionKey(env)
   const databaseUrl = requireDatabaseUrl(env)
-  const image = requirePgDockerImage(env)
+  const mode = requirePgDumpMode(env)
+  // The image is only used (and only checked) when pg_dump runs in Docker.
+  const image = mode === 'docker' ? requirePgDockerImage(env) : ''
   const dir = resolveBackupDir(env)
   await assertOutsideRepo(dir, 'BACKUP_DIR')
 
   await backupDatabase({
     databaseUrl,
     image,
+    mode,
     dir,
     key,
     keep,

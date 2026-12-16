@@ -44,13 +44,16 @@ describe('which scripts are stamped (source check)', () => {
     expect(source).not.toMatch(/console\.(log|error|warn|info)\(/)
   })
 
-  it.each(['scripts/backupDb.ts', 'scripts/backupTokens.ts'])(
-    '%s runs through runGuardedCli, which stamps',
-    (file) => {
-      expect(read(file)).toMatch(/runGuardedCli\(/)
-      expect(read(file)).not.toMatch(/runCli\(/)
-    },
-  )
+  it('backup:db runs through runGuardedCli, which stamps', () => {
+    expect(read('scripts/backupDb.ts')).toMatch(/runGuardedCli\(/)
+    expect(read('scripts/backupDb.ts')).not.toMatch(/\brunCli\(/)
+  })
+
+  it('backup:tokens (not guarded) asks runCli to stamp', () => {
+    const source = read('scripts/backupTokens.ts')
+    expect(source).toMatch(/\brunCli\(/)
+    expect(source).toMatch(/stamp: true/)
+  })
 
   it.each(MANUAL)('%s (run by hand) is not stamped', (file) => {
     const source = read(file)

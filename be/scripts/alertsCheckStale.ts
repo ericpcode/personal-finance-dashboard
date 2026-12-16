@@ -15,7 +15,7 @@
 import { createAlerterFromEnv } from '../src/alerts/alerter.js'
 import { runStaleCheck } from '../src/alerts/checkStale.js'
 import { createStaleCheckDb } from '../src/alerts/staleDb.js'
-import { parsePositiveInt } from '../src/alerts/stale.js'
+import { parseExpectedKinds, parsePositiveInt } from '../src/alerts/stale.js'
 import { type Env, loadEnv, requireDatabaseUrl } from '../src/config/env.js'
 import { createDb } from '../src/db/client.js'
 import { stampedError, stampedLog } from '../src/logging/timestamp.js'
@@ -58,6 +58,10 @@ async function main(): Promise<number> {
 
   const alerter = createAlerterFromEnv(log)
   const dir = resolveBackupDir(env)
+  const kinds = parseExpectedKinds(env.BACKUP_KINDS_EXPECTED)
+  if (kinds.ignored) {
+    log('Check: BACKUP_KINDS_EXPECTED ignored (use db, tokens, or db,tokens)')
+  }
 
   let databaseUrl: string | undefined
   try {
@@ -78,6 +82,7 @@ async function main(): Promise<number> {
       now: new Date(),
       timeZone: env.APP_TIMEZONE,
       listBackups: (kind) => listBackups(dir, kind),
+      expectedKinds: kinds.expected,
       db,
       limits: {
         storageMb: limit(env, 'STORAGE_LIMIT_MB'),

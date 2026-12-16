@@ -26,8 +26,9 @@ export type SchemaStatus =
     }
 
 /**
- * The journal drizzle-kit writes. From src/db or dist/db, ../../migrations is
- * the migrations folder at the project (or image) root.
+ * The journal drizzle-kit writes. From src/db, ../../migrations is the
+ * project's migrations folder. In the image the code is at dist/src/db and
+ * the Dockerfile puts the folder at dist/migrations, so the same path works.
  */
 export const DEFAULT_JOURNAL = new URL(
   '../../migrations/meta/_journal.json',
