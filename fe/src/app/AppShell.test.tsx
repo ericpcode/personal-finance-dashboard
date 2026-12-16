@@ -32,11 +32,24 @@ describe('AppShell', () => {
     mockFetch(() => jsonResponse(netWorthFixture))
     renderApp({ token: TOKEN })
     const user = userEvent.setup()
-    for (const name of ['Transactions', 'Spending', 'Holdings']) {
+    for (const name of ['Spending', 'Holdings']) {
       await user.click(await screen.findByRole('link', { name }))
       expect(await screen.findByRole('heading', { name })).toBeInTheDocument()
       expect(screen.getByText('Coming soon.')).toBeInTheDocument()
     }
+  })
+
+  it('opens the real Transactions page, not a stub', async () => {
+    mockFetch(() => jsonResponse(netWorthFixture))
+    renderApp({ token: TOKEN })
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('link', { name: 'Transactions' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Transactions' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Coming soon.')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument()
   })
 
   it('sends unknown paths to the overview', async () => {

@@ -69,6 +69,18 @@ Five cards, each fetching and failing on its own (skeleton, error with Try again
 - **Accessibility:** every chart has a descriptive `aria-label` and a visually hidden data table with every value. The hidden table is wrapped in an `sr-only` div (not the table itself, which would stretch the page sideways).
 - **Bundle:** ECharts is loaded lazily as its own file the first time a chart is shown, so the unlock screen stays small.
 
+## Transactions page
+
+`/transactions` shows `/api/transactions` as a table: date, description, account, category, amount.
+
+- **Rows:** "Pending", "Refund" (a positive expense), and "Transfer" are text labels, never color alone; transfers are muted. Amounts keep the API's sign, so money out has a visible minus. A row with no category says "Uncategorized".
+- **Paging:** 50 rows per request. **Load more** fetches the next page by cursor and stops when the API sends none. The page says "N transactions loaded" (never a total, since the API sends none), and nothing loads on scroll. A failed next page keeps the rows and offers Try again.
+- **Filters:** dates (this month, last 30 days, last 90 days, this year, custom), account, category, and type. They live in the URL (`?range=30d&account=…&category=…&flow=expense`; custom adds `from` and `to`), so Back and reload keep them. Values are validated when read and invalid ones are ignored. A preset is stored by name and resolved to dates at request time in `APP_TIMEZONE`. A custom range that starts after it ends is flagged and not requested. Changing a filter starts again from the first page; the old rows stay on screen, dimmed, until the new ones arrive. **Clear filters** resets everything. There is no text search (it would only search the rows already loaded).
+- **Category list:** `/api/categories` as a tree (a top-level category, "All X", and its subcategories), plus **Uncategorized**. That option sends `uncategorized=true`, which leaves transfers out (they never need a category; use Type: Transfer to see them). Choosing one replaces the other, because the API rejects both together.
+- **Accounts:** `/api/accounts?include_inactive=true`, shown as "name ••1234". If the account or category list fails, the table still works and the control says so.
+- **Phones:** each row becomes a card (date, description, amount, then account and category) with no sideways scrolling, and the filters fold behind a **Filters** button. Native selects and date inputs are used on purpose: they are accessible, work well on phones, and inject no styles under the CSP.
+- **Demo mode:** about 155 fake transactions over several pages, including pending, transfers, refunds, uncategorized, and a long description, and the filters really filter them.
+
 ## Layout
 
 ```
@@ -77,7 +89,7 @@ src/
   auth/       AuthProvider (token and session state) and the unlock screen
   demo/       fake data behind the same client interface
   app/        shell (sidebar or top nav), navigation, stub pages
-  features/   one folder per page (overview: the net worth card)
+  features/   one folder per page (overview, transactions)
   components/ Chart and ThemeToggle; ui/ holds the shadcn components
   lib/        money and date formatting, safe storage, ECharts setup
   security/   Content-Security-Policy builder

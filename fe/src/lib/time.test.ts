@@ -4,6 +4,7 @@ import {
   addMonths,
   APP_TIMEZONE,
   dateInZone,
+  isIsoDate,
   monthInZone,
 } from './time.ts'
 
@@ -56,5 +57,26 @@ describe('addMonths', () => {
     expect(addMonths('2027-01', -11)).toBe('2026-02')
     expect(addMonths('2026-12', 1)).toBe('2027-01')
     expect(addMonths('2026-06', -12)).toBe('2025-06')
+  })
+})
+
+describe('isIsoDate', () => {
+  it('accepts real calendar dates', () => {
+    expect(isIsoDate('2026-06-15')).toBe(true)
+    expect(isIsoDate('2028-02-29')).toBe(true)
+  })
+  it('rejects impossible dates and other shapes', () => {
+    for (const bad of [
+      '2026-02-30',
+      '2027-02-29',
+      '2026-13-01',
+      '2026-00-10',
+      '2026-6-15',
+      '06/15/2026',
+      '2026-06-15T00:00',
+      '',
+    ]) {
+      expect(isIsoDate(bad)).toBe(false)
+    }
   })
 })

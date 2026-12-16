@@ -11,6 +11,7 @@ export function createLazyDemoClient(): ApiClient {
     (loaded ??= import('@/demo/data.ts').then((m) => m.createDemoClient()))
   return {
     getAccounts: async (o) => (await load()).getAccounts(o),
+    getCategories: async () => (await load()).getCategories(),
     getNetWorth: async (o) => (await load()).getNetWorth(o),
     getNetWorthHistory: async (o) => (await load()).getNetWorthHistory(o),
     getMonthlySummary: async (o) => (await load()).getMonthlySummary(o),

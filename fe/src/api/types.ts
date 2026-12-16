@@ -1,5 +1,6 @@
 import type {
   AccountsResponse,
+  CategoriesResponse,
   Holdings,
   MonthlySummary,
   NetWorth,
@@ -17,6 +18,8 @@ export type TransactionFilters = {
   to?: string
   accountId?: string
   categoryId?: string
+  /** Rows with no category that are not transfers. Not with categoryId. */
+  uncategorized?: boolean
   flowType?: FlowType
 }
 
@@ -28,6 +31,7 @@ export interface ApiClient {
   getAccounts(options?: {
     includeInactive?: boolean
   }): Promise<AccountsResponse>
+  getCategories(): Promise<CategoriesResponse>
   getNetWorth(options?: { date?: string }): Promise<NetWorth>
   getNetWorthHistory(options?: {
     from?: string

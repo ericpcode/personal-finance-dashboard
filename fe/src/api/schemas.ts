@@ -52,6 +52,16 @@ export const accountsResponseSchema = z.object({
   accounts: z.array(accountSchema),
 })
 
+export const categorySchema = z.object({
+  id,
+  name: z.string(),
+  /** Null for a top-level category. */
+  parent_id: id.nullable(),
+})
+export const categoriesResponseSchema = z.object({
+  categories: z.array(categorySchema),
+})
+
 export const netWorthAccountSchema = z.object({
   id,
   name: z.string(),
@@ -158,6 +168,8 @@ export const holdingsSchema = z.object({
 })
 
 export type AccountsResponse = z.infer<typeof accountsResponseSchema>
+export type CategoriesResponse = z.infer<typeof categoriesResponseSchema>
+export type Category = z.infer<typeof categorySchema>
 export type NetWorth = z.infer<typeof netWorthSchema>
 export type NetWorthHistory = z.infer<typeof netWorthHistorySchema>
 export type MonthlySummary = z.infer<typeof monthlySummarySchema>

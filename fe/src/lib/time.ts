@@ -62,3 +62,16 @@ export function addMonths(month: string, months: number): string {
   const moved = new Date(Date.UTC(year, m - 1 + months, 1))
   return `${moved.getUTCFullYear()}-${pad(moved.getUTCMonth() + 1)}`
 }
+
+/** True for a real calendar date written YYYY-MM-DD (so not 2026-02-30). */
+export function isIsoDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!match) return false
+  const [year, month, day] = [match[1], match[2], match[3]].map(Number)
+  const moved = new Date(Date.UTC(year, month - 1, day))
+  return (
+    moved.getUTCFullYear() === year &&
+    moved.getUTCMonth() === month - 1 &&
+    moved.getUTCDate() === day
+  )
+}
