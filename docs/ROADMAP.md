@@ -45,7 +45,8 @@ What is done and what is left. For how the database layer was built, see [DATABA
 ### Operations and security
 
 - [ ] Copy backups offsite, keep both encryption keys in a password manager, and run a restore drill periodically.
-- [ ] Add alerts for backup failures (only the sync alerts today).
+- [x] Add alerts for backup failures, with severity levels (P1 to P4) and a closed alert catalog. See `docs/ALERTS.md`.
+- [ ] Staleness check for alerts: `backup_stale`, `sync_stale`, and the weekly storage and Plaid item limit checks, with a scheduled task (alerts are in the catalog; nothing raises them yet).
 - [ ] Use `sslmode=verify-full` for database connections.
 - [ ] Turn on GitHub secret scanning and push protection for this public repo, and keep dependencies updated.
 - [ ] Restrict database network access if the plan allows it.

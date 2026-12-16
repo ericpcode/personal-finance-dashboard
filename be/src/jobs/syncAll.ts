@@ -9,7 +9,8 @@
  * - Classification runs if at least one institution synced (or there are no
  *   Plaid items at all), and is skipped on a hard failure.
  * - Exit codes: 0 success, 1 partial failure, 2 hard failure.
- * - On 1 or 2, one generic alert can be sent (counts only).
+ * - Alerts come from the closed catalog (src/alerts/catalog.ts): fixed text
+ *   and counts only, each id at most once per run. See docs/ALERTS.md.
  *
  * OUTPUT RULE: one line per step, counts only, then a final line with the
  * exit code's meaning. Never institution or account names, ids, tokens,
@@ -18,6 +19,10 @@
  */
 import { count, eq, inArray } from 'drizzle-orm'
 import type pg from 'pg'
+import { type Alerter, createAlerter } from '../alerts/alerter.js'
+import type { AlertId } from '../alerts/catalog.js'
+import { readAlertConfig } from '../alerts/config.js'
+import type { AlertFields } from '../alerts/format.js'
 import type { Database } from '../db/client.js'
 import { accounts, plaidItems } from '../db/schema.js'
 import type { PlaidSyncClient } from '../plaid/client.js'
@@ -43,8 +48,8 @@ export interface SyncAllOptions {
   plaid: PlaidSyncClient
   decrypt: (payload: string, aad: string) => string
   log: (line: string) => void
-  /** Sends one alert message; resolves false if it couldn't be sent. */
-  alert?: (message: string) => Promise<boolean>
+  /** Raises catalog alerts. Without one, alerts print as "not configured". */
+  alerter?: Alerter
   retry?: RetryOptions
   lockKey?: number
   now?: () => Date
@@ -60,13 +65,18 @@ export interface SyncAllResult {
   skippedLocked: boolean
   sync?: SyncSummary
   classify?: ClassifySummary
-  /** Institutions counted for the alert: failing and total. */
+  /** Institutions counted for the alerts: failing and total. */
   failing: number
   total: number
   loginRequired: number
+  /** Items in login_required or error status. */
+  needAttention: number
   retries: number
-  alertMessage?: string
+  /** Alert ids raised by this run, in order (duplicates and P4 off excluded). */
+  alerts: AlertId[]
 }
+
+type AlertRaise = [AlertId, AlertFields?]
 
 interface StatusCounts {
   loginRequired: number
@@ -139,29 +149,6 @@ export function formatClassifyLine(c: ClassifySummary): string {
   )
 }
 
-/** The one alert message for a run that didn't succeed. Counts only. */
-export function buildAlertMessage(r: {
-  failing: number
-  total: number
-  loginRequired: number
-  classify: 'ran' | 'failed' | 'skipped'
-}): string {
-  const parts = [
-    `Finance sync finished with ${r.failing} of ${r.total} institutions failing.`,
-  ]
-  if (r.loginRequired > 0) {
-    parts.push(`${r.loginRequired} institution(s) need re-login.`)
-  }
-  if (r.classify === 'failed') parts.push('Classification failed.')
-  if (r.classify === 'skipped') parts.push('Classification was skipped.')
-  return parts.join(' ')
-}
-
-export const DB_UNREACHABLE_ALERT =
-  'Finance sync failed: the database could not be reached. Nothing was synced.'
-export const SYNC_NOT_STARTED_ALERT =
-  'Finance sync failed before any institution was synced. Classification was skipped.'
-
 export async function runSyncAll(
   options: SyncAllOptions,
 ): Promise<SyncAllResult> {
@@ -173,23 +160,25 @@ export async function runSyncAll(
     failing: 0,
     total: 0,
     loginRequired: 0,
+    needAttention: 0,
     retries: 0,
+    alerts: [],
   }
 
-  const finish: Finish = async (exitCode, alertMessage) => {
+  const alerter =
+    options.alerter ??
+    createAlerter({ config: readAlertConfig({}), log: options.log })
+  const finish: Finish = async (exitCode, raises = []) => {
     result.exitCode = exitCode
-    if (exitCode !== 0 && alertMessage) {
-      result.alertMessage = alertMessage
-      if (!options.alert) {
-        log('Alert: not configured')
-      } else {
-        let sent: boolean
-        try {
-          sent = await options.alert(alertMessage)
-        } catch {
-          sent = false
-        }
-        log(sent ? 'Alert: sent' : 'Alert: could not be sent (details hidden)')
+    for (const [id, fields] of raises) {
+      let outcome: string
+      try {
+        outcome = await alerter.raise(id, fields)
+      } catch {
+        outcome = 'failed'
+      }
+      if (outcome !== 'duplicate' && outcome !== 'summary_off') {
+        result.alerts.push(id)
       }
     }
     log(`Exit ${exitCode}: ${EXIT_MEANINGS[exitCode]}`)
@@ -202,7 +191,7 @@ export async function runSyncAll(
     lockClient = await pool.connect()
   } catch {
     log('Database: unreachable; sync and classify skipped')
-    return finish(2, DB_UNREACHABLE_ALERT)
+    return finish(2, [['database_unreachable']])
   }
   let lockBroken = false
   try {
@@ -216,7 +205,7 @@ export async function runSyncAll(
     } catch {
       lockBroken = true
       log('Database: unreachable; sync and classify skipped')
-      return await finish(2, DB_UNREACHABLE_ALERT)
+      return await finish(2, [['database_unreachable']])
     }
     if (!locked) {
       result.skippedLocked = true
@@ -244,7 +233,7 @@ export async function runSyncAll(
 
 type Finish = (
   exitCode: ExitCode,
-  alertMessage?: string,
+  raises?: AlertRaise[],
 ) => Promise<SyncAllResult>
 
 /** Steps 2 and 3, run while the lock is held. */
@@ -274,7 +263,7 @@ async function runLocked(
   } catch {
     r.retries = retrying.stats.retries
     log('Sync: could not start (details hidden); classify skipped')
-    return done(2, SYNC_NOT_STARTED_ALERT)
+    return done(2, [['sync_total_failure']])
   }
   r.sync = summary
   r.retries = retrying.stats.retries
@@ -287,6 +276,7 @@ async function runLocked(
     // Counts only feed the output and the alert.
   }
   r.loginRequired = after.loginRequired
+  r.needAttention = after.loginRequired + after.error
   r.total = summary.items + preInactive
   r.failing = summary.failed + preInactive
   const synced = summary.items - summary.failed
@@ -306,15 +296,10 @@ async function runLocked(
   // 3. Classify, unless nothing could be synced.
   if (r.total > 0 && synced === 0) {
     log('Classify: skipped (no institution synced)')
-    return done(
-      2,
-      buildAlertMessage({
-        failing: r.failing,
-        total: r.total,
-        loginRequired: r.loginRequired,
-        classify: 'skipped',
-      }),
-    )
+    return done(2, [
+      ['sync_total_failure', { failing: r.failing, total: r.total }],
+      ...attentionRaise(r),
+    ])
   }
 
   let classifyFailed = false
@@ -333,14 +318,44 @@ async function runLocked(
     log('Classify: failed (details hidden)')
   }
 
-  if (r.failing === 0 && !classifyFailed) return done(0)
-  return done(
-    1,
-    buildAlertMessage({
-      failing: r.failing,
+  const raises: AlertRaise[] = []
+  if (summary.failed > 0) {
+    raises.push([
+      'sync_partial_failure',
+      { failing: summary.failed, total: summary.items, retries: r.retries },
+    ])
+  }
+  raises.push(...attentionRaise(r))
+  const invalidRules = r.classify?.invalidRules ?? 0
+  if (classifyFailed || invalidRules > 0) {
+    raises.push(['classify_errors', { invalidRules }])
+  }
+  if (summary.failed === 0 && r.retries > 0) {
+    raises.push(['sync_succeeded_after_retries', { retries: r.retries }])
+  }
+  // Counts only, and only sent when ALERT_SEND_SUMMARY=true.
+  raises.push([
+    'run_summary',
+    {
+      synced,
       total: r.total,
-      loginRequired: r.loginRequired,
-      classify: classifyFailed ? 'failed' : 'ran',
-    }),
-  )
+      added: summary.added,
+      modified: summary.modified,
+      removed: summary.removed,
+    },
+  ])
+
+  const exitCode: ExitCode = r.failing === 0 && !classifyFailed ? 0 : 1
+  return done(exitCode, raises)
+}
+
+function attentionRaise(r: SyncAllResult): AlertRaise[] {
+  return r.needAttention > 0
+    ? [
+        [
+          'plaid_item_needs_attention',
+          { attention: r.needAttention, total: r.total },
+        ],
+      ]
+    : []
 }

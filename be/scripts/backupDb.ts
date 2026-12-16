@@ -61,4 +61,6 @@ async function main(): Promise<number> {
   return 0
 }
 
-runCli(main, 'Database backup failed (details hidden)')
+void runCli(main, 'Database backup failed (details hidden)', {
+  alertId: 'backup_db_failed',
+})

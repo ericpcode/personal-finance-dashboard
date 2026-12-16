@@ -33,4 +33,6 @@ async function main(): Promise<number> {
   return 0
 }
 
-runCli(main, 'Token backup failed (details hidden)')
+void runCli(main, 'Token backup failed (details hidden)', {
+  alertId: 'backup_tokens_failed',
+})

@@ -243,7 +243,8 @@ Output is one line per step with counts only, then the exit code's meaning. It n
 ```text
 Sync: 3/4 active institutions synced, 1 failed, 2 retries; 9 accounts, transactions 14 added / 2 modified / 0 removed, holdings 21, trades 1 added / 0 updated; 1 need re-login
 Classify: 16 transactions updated, 1 transfer pairs created, 15 categorized from Plaid, 0 by rule, 0 ambiguous legs, 0 invalid rules skipped
-Alert: sent
+[P2] sync_partial_failure: Sync finished with failures (Institutions failing: 1, Institutions total: 4, Retries: 2) - alert sent
+[P2] plaid_item_needs_attention: A bank connection needs attention (Need attention: 1, Institutions total: 4) - alert sent
 Exit 1: partial failure (some institutions or steps failed)
 ```
 
@@ -253,16 +254,7 @@ Exit 1: partial failure (some institutions or steps failed)
 | 1 | Partial failure: at least one institution failed (or needs re-login), or classification failed, but something synced |
 | 2 | Hard failure: bad configuration, database unreachable, or no institution could be synced. Classification is skipped |
 
-**Discord alerts (optional).** When the exit code isn't 0, `sync:all` sends one generic message, for example `Finance sync finished with 1 of 4 institutions failing. 1 institution(s) need re-login.` It contains counts only: no names, amounts, ids, or error text. A failed alert prints `Alert: could not be sent (details hidden)` and never changes the exit code. To turn it on:
-
-1. In Discord, open a private channel's **Edit Channel > Integrations > Webhooks > New Webhook**, and copy the webhook URL.
-2. Add it to `be/.env` (never commit it; the URL contains a secret token):
-
-   ```text
-   DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/<id>/<token>
-   ```
-
-   It's checked only when set, and must be an https Discord webhook URL. Leave it out to disable alerts.
+**Discord alerts (optional).** `sync:all` raises alerts from a closed catalog, each with a severity (P1 act today, P2 a day or two, P3 this week, P4 info), for example `[P2] sync_partial_failure`. Messages are fixed text plus counts: no names, amounts, ids, or error text. A failed alert prints `alert could not be sent (details hidden)` and never changes the exit code. To turn it on, make a Discord webhook, add `DISCORD_WEBHOOK_URL` to `be/.env` (never commit it; the URL contains a secret token), and see [ALERTS.md](ALERTS.md) for the catalog, the other settings (a separate P1 channel, a P1 mention, the P4 summary), and how to test your webhook with `alerts:test`.
 
 **Daily at 6 AM (Windows Task Scheduler).** Register a task for your user that appends the output to a log in the backup folder. `-StartWhenAvailable` runs a missed start (for example when the computer was asleep at 6) as soon as it can. Adjust the repo path:
 
@@ -325,7 +317,7 @@ npm --prefix be run backup:db -- --keep 30
 - With `sslmode=verify-full` in the URL, `sslrootcert=system` is added so libpq in the container verifies Neon's certificate against the container's CA store.
 - The dump streams straight into encryption: `BACKUP_DIR\db-<UTC timestamp>.dump.enc`, for example `db-20261215T030000Z.dump.enc`. Plaintext is never written to disk.
 - Then the oldest `db-*.dump.enc` files beyond `--keep` are deleted. Tokens backups and other files are never pruned.
-- The image's Postgres major version must be at least the server's (pg_dump refuses older). Output: the file name, its size, and the number pruned. pg_dump's own error text is hidden, since it can include the host and user.
+- The image's Postgres major version must be at least the server's (pg_dump refuses older). Output: the file name, its size, and the number pruned. pg_dump's own error text is hidden, since it can include the host and user. A failure, for any reason, raises the `backup_db_failed` alert (P2); see [ALERTS.md](ALERTS.md).
 
 #### `backup:tokens`
 
@@ -333,7 +325,7 @@ npm --prefix be run backup:db -- --keep 30
 npm --prefix be run backup:tokens
 ```
 
-Reads every `*.json` file in `PLAID_TOKENS_DIR` (default `%LOCALAPPDATA%\plaid-tokens`, the same as the loader), packs their contents into one JSON array in memory, and encrypts it to `BACKUP_DIR\tokens-<UTC timestamp>.tokens.enc`. It stops, writing nothing, if any file isn't valid JSON. It prints only the number of files (and a warning count if some lack `label`, `item_id`, `access_token`, or `saved`), never file names, labels, or contents. File names are not stored in the backup.
+Reads every `*.json` file in `PLAID_TOKENS_DIR` (default `%LOCALAPPDATA%\plaid-tokens`, the same as the loader), packs their contents into one JSON array in memory, and encrypts it to `BACKUP_DIR\tokens-<UTC timestamp>.tokens.enc`. It stops, writing nothing, if any file isn't valid JSON. It prints only the number of files (and a warning count if some lack `label`, `item_id`, `access_token`, or `saved`), never file names, labels, or contents. File names are not stored in the backup. A failure raises the `backup_tokens_failed` alert (P2); see [ALERTS.md](ALERTS.md).
 
 #### `restore:check`
 
