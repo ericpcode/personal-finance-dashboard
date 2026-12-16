@@ -11,13 +11,14 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [x] Classification: transfer matching, categories from Plaid, and category rules
 - [x] Encrypted database and token backups, with a restore check and a weekly schedule
 - [x] Daily scheduled sync and classify, with generic Discord alerts on failure
+- [x] Dashboard shell: Tailwind and shadcn/ui, routing, token unlock screen, demo mode, and the net worth card
 
 ## Next
 
 ### Product features
 
 - [x] **Read API**: typed query functions and GET endpoints for net worth (and its history), monthly summary, spending by category, transactions, accounts, and holdings, behind an optional bearer token. See [API.md](API.md). The AI chat will reuse the query functions.
-- [ ] **Dashboard UI**: overview (net worth, income vs. spending, spending by category), a filterable transactions table, accounts, and holdings. Needs a UI library decision first.
+- [ ] **Dashboard pages**: income vs. spending and spending by category on the overview, a filterable transactions table, accounts, and holdings. The shell and the net worth card are done.
 - [ ] **Net worth history chart**: balance snapshots accumulate daily from the first scheduled sync.
 - [ ] **Editing in the UI**: change a transaction's category (recorded as manual), and manage categories and rules without SQL.
 - [ ] **AI chat tab**: tool definitions over the read API's query functions, Claude API with prepaid credits (start with the smaller model), capped results, and no account numbers or tokens ever sent to the model. See the chat model decision in ARCHITECTURE.md.
@@ -33,7 +34,8 @@ What is done and what is left. For how the database layer was built, see [DATABA
 
 - [ ] **Hosting**: choose a host for the backend container that can join Tailscale, and decide how the frontend is served. Run production migrations as a separate step (the runtime image does not include `be/migrations/`). Move secrets into the host's environment.
 - [ ] **Private access**: Tailscale-only. Decide whether the UI also needs its own login.
-- [ ] **Demo mode**: a separate database seeded with fake data, so the app can be shown and screenshotted without real data.
+- [x] **Demo mode (frontend)**: `VITE_DEMO=true` or the unlock screen's "Try demo data" serves fake data with no network calls.
+- [ ] **Demo mode (backend)**: a separate database seeded with fake data (`seedFakeData`), so a hosted copy can be shown without real data.
 - [ ] **Scheduled jobs**: decide whether they stay on the local machine or move to the host.
 
 ### Operations and security
@@ -44,6 +46,8 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [ ] Turn on GitHub secret scanning and push protection for this public repo, and keep dependencies updated.
 - [ ] Restrict database network access if the plan allows it.
 - [ ] Key rotation for the token and backup keys (not implemented).
+- [ ] **Login** (password or passkey with a session cookie) to replace the pasted bearer token, which is stored in the browser.
+- [ ] Send the frontend security headers from the host (`frame-ancestors`, `nosniff`, `Referrer-Policy`, CSP) and add CORS only if the API ends up on a separate origin. See ARCHITECTURE.md.
 - [ ] Keep docs current, add frontend tests, and polish the README.
 
 ## Known technical debt
@@ -54,15 +58,14 @@ What is done and what is left. For how the database layer was built, see [DATABA
 
 ## Open decisions
 
-- UI library for the frontend
 - Hosting target for the backend
 - Whether the UI needs a login on top of Tailscale
-- Demo mode design (separate seeded database vs. a flag)
+- Backend demo mode design (separate seeded database vs. a flag)
 
 ## Suggested order
 
 1. Read API
-2. Dashboard UI
+2. Dashboard shell, then the remaining pages
 3. CSV import and data cleanup
 4. Hosting, Tailscale, and demo mode
 5. AI chat

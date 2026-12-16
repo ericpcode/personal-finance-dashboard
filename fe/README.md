@@ -1,18 +1,79 @@
 # fe
 
-Frontend for the personal finance dashboard: a React + TypeScript app built with Vite. It holds the dashboard and the AI chat UI.
+Frontend for the personal finance dashboard: React + TypeScript built with Vite, styled with Tailwind CSS and shadcn/ui, charts with ECharts, routing with React Router, and data fetching with TanStack Query. It holds the dashboard and, later, the AI chat UI. Design notes are in [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#frontend); the API it calls is in [`docs/API.md`](../docs/API.md).
 
 ## Scripts
 
 Run these from `fe/`, or from the repo root with `npm --prefix fe run <script>`.
 
-| Script              | What it does                       |
-| ------------------- | ---------------------------------- |
-| `npm run dev`       | Start the Vite dev server          |
-| `npm run build`     | Typecheck and build to `dist/`     |
-| `npm run test`      | Run tests once with Vitest (jsdom) |
-| `npm run lint`      | Lint with ESLint                   |
-| `npm run typecheck` | Run TypeScript without emitting    |
-| `npm run format`    | Format with Prettier               |
+| Script                 | What it does                               |
+| ---------------------- | ------------------------------------------ |
+| `npm run dev`          | Start the Vite dev server (proxies `/api`) |
+| `npm run build`        | Typecheck and build to `dist/`             |
+| `npm run preview`      | Serve the built `dist/` locally            |
+| `npm run test`         | Run tests once with Vitest (jsdom)         |
+| `npm run lint`         | Lint with ESLint                           |
+| `npm run typecheck`    | Run TypeScript without emitting            |
+| `npm run format`       | Format with Prettier                       |
+| `npm run format:check` | Check formatting without changing files    |
 
 This project is separate from `be/`. Don't import source files across the two.
+
+## Running it
+
+1. Start the backend (`npm --prefix be run dev`). It listens on `127.0.0.1:3000` and needs `API_TOKEN` set in `be/.env` if you want auth (see `be/README.md`).
+2. `npm run dev` here, then open the URL Vite prints. Vite forwards `/api` to the backend, so the backend needs no CORS.
+3. Type the same token on the unlock screen.
+
+No backend handy? Click **Try demo data** on the unlock screen, or run with `VITE_DEMO=true` (see below).
+
+## Settings
+
+Copy `.env.example` to `.env` if you need any of these. **Everything starting with `VITE_` is embedded in the built files and visible to anyone who can load the app, so never put a token, key, or password in one.**
+
+| Variable            | Where it applies | What it does                                                                                                                               |
+| ------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `VITE_API_BASE_URL` | build            | Origin of the API, only if it is not served from the same origin. Also added to the Content-Security-Policy and needs CORS on the backend. |
+| `VITE_DEMO`         | build and dev    | `true` builds a demo-only app: fake data, no network calls, no unlock screen.                                                              |
+| `DEV_API_TARGET`    | dev server only  | Where `/api` is forwarded (default `http://127.0.0.1:3000`). Never bundled.                                                                |
+
+## How unlock works
+
+- The access token (the backend's `API_TOKEN`) is typed on the unlock screen. It is never bundled and never read from a `VITE_*` variable.
+- It is verified first with a cheap call to `/api/accounts`. A wrong token says so; a server that cannot be reached says that instead.
+- By default it is kept in `sessionStorage` (gone when the tab closes). Ticking **Remember on this device** keeps it in `localStorage` instead. Only do that on a device you trust.
+- Any `401` from the API clears the token and cached data and returns to the unlock screen with a message. The **Lock** button does the same.
+- Cached data is held in memory only and is never written to storage.
+- This is a second layer behind Tailscale, not a real login (a password or passkey with a session cookie is on the roadmap).
+
+## Demo mode
+
+`VITE_DEMO=true`, or **Try demo data** on the unlock screen, serves fake accounts and round amounts from `src/demo/` through the same client interface as the real API, with no API calls. A "Demo data" banner is always visible. A test checks every demo response against the real response schemas so the two cannot drift. **Exit demo** returns to the unlock screen (a `VITE_DEMO` build has no way out).
+
+## Layout
+
+```
+src/
+  api/        typed client, Zod schemas, errors, query client and hooks
+  auth/       AuthProvider (token and session state) and the unlock screen
+  demo/       fake data behind the same client interface
+  app/        shell (sidebar or top nav), navigation, stub pages
+  features/   one folder per page (overview: the net worth card)
+  components/ Chart and ThemeToggle; ui/ holds the shadcn components
+  lib/        money and date formatting, safe storage, ECharts setup
+  security/   Content-Security-Policy builder
+  theme/      light, dark, and system theme
+```
+
+## Conventions
+
+- **Money is a string.** The API sends `"-12360.00"`; the frontend only formats it (`formatMoney`) and never does arithmetic on it: the backend computes totals. ESLint bans `Number()`, `parseFloat`, and `parseInt` in `src/`. The only exception is `lib/chartNumber.ts`, which converts a value to feed a chart axis. Expenses arrive negative; flip the sign only for display where it reads better.
+- **Responses are validated** with Zod at the API boundary. A response in the wrong shape throws instead of rendering.
+- **Never log** tokens, request headers, or response bodies. Error messages are generic.
+- **shadcn/ui:** components live in `src/components/ui/`. Add one with `npx shadcn@latest add <name>`, then check where it landed (the CLI may need the files moved into `src/components/ui/`) and that it imports `cn` from `@/lib/utils`.
+- **Charts:** register only the ECharts pieces a chart needs in `src/lib/echarts.ts`, then render `<Chart option={...} ariaLabel="..." />`.
+- **Tests** sit next to their source (Vitest, Testing Library). No test calls a real API or uses real data; `fetch` is mocked.
+
+## Content-Security-Policy
+
+The production build gets a CSP `<meta>` tag allowing this origin only (plus `VITE_API_BASE_URL` if set), with no `unsafe-inline` or `unsafe-eval`. The host should also send `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` as real headers, and fall back to `index.html` for client-side routes. In production, serve `dist/` and `/api` from the same origin. Details in [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#frontend-security).
