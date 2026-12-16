@@ -59,4 +59,4 @@ async function main(): Promise<number> {
   throw new SafeError(`${USAGE} (file must end in .dump.enc or .tokens.enc)`)
 }
 
-runCli(main, 'Restore check failed (details hidden)')
+void runCli(main, 'Restore check failed (details hidden)')

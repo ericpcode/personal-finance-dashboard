@@ -15,8 +15,10 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest'
-import { sendDiscordAlert } from '../src/alerts/discord.js'
+import { createAlerter } from '../src/alerts/alerter.js'
+import { readAlertConfig } from '../src/alerts/config.js'
 import { createDb, type Database } from '../src/db/client.js'
 import {
   accounts,
@@ -30,6 +32,22 @@ import { runSyncAll, type SyncAllOptions } from '../src/jobs/syncAll.js'
 import type { PlaidSyncClient } from '../src/plaid/client.js'
 import { createTokenCrypto } from '../src/security/tokenCrypto.js'
 import { setupTestDb } from './testDb.js'
+
+// Lets one test make classification fail, with a secret in the error.
+const classifyControl = vi.hoisted(() => ({ fail: false }))
+vi.mock('../src/jobs/classify.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../src/jobs/classify.js')>()
+  return {
+    ...actual,
+    runClassification: (
+      ...args: Parameters<typeof actual.runClassification>
+    ) =>
+      classifyControl.fail
+        ? Promise.reject(new Error('SECRET_CLASSIFY_BOOM Acme Fake Bank'))
+        : actual.runClassification(...args),
+  }
+})
 
 // Obviously fake key and data.
 const FAKE_KEY = Buffer.from('fake-test-key-do-not-use-0000000', 'utf8')
@@ -54,7 +72,9 @@ const itemIdFor = (n: string) => `${itemPrefix}-${n}`
 let db: Database
 let pool: Awaited<ReturnType<typeof setupTestDb>>['pool']
 let output: string[]
+/** Alert ids sent (the embed footer), and the raw bodies for the leak scan. */
 let alerts: string[]
+let bodies: string[]
 let fetchCalls: number
 
 /** Mimics the SDK's HTTP errors: status, a body with error_code, and a secret message. */
@@ -155,12 +175,22 @@ async function makeItem(
 
 const fakeFetch: typeof fetch = async (_url, init) => {
   fetchCalls++
-  const body = JSON.parse(String(init?.body)) as { content: string }
-  alerts.push(body.content)
+  const raw = String(init?.body)
+  const body = JSON.parse(raw) as { embeds: { footer: { text: string } }[] }
+  bodies.push(raw)
+  alerts.push(body.embeds[0]?.footer.text ?? '')
   return new Response(null, { status: 204 })
 }
 
 const sleeps: number[] = []
+
+function alerterWith(fetchFn: typeof fetch | undefined) {
+  return createAlerter({
+    config: readAlertConfig(fetchFn ? { DISCORD_WEBHOOK_URL: WEBHOOK } : {}),
+    log: (line) => output.push(line),
+    send: { fetch: fetchFn },
+  })
+}
 
 function run(
   plaid: PlaidSyncClient,
@@ -173,8 +203,7 @@ function run(
     plaid,
     decrypt: fakeCrypto.decryptToken,
     log: (line) => output.push(line),
-    alert: (message) =>
-      sendDiscordAlert(WEBHOOK, message, { fetch: fakeFetch }),
+    alerter: alerterWith(fakeFetch),
     retry: {
       baseDelayMs: 100,
       sleep: async (ms) => {
@@ -233,6 +262,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   output = []
   alerts = []
+  bodies = []
+  classifyControl.fail = false
   fetchCalls = 0
   sleeps.length = 0
   await cleanup()
@@ -240,7 +271,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   // Nothing identifying or financial in the output or any alert.
-  const text = [...output, ...alerts].join('\n')
+  const text = [...output, ...bodies].join('\n')
   for (const secret of [
     instPrefix,
     'Acme Fake Bank',
@@ -254,6 +285,7 @@ afterEach(() => {
     PRIMARY,
     WEBHOOK,
     'fake-webhook-token',
+    'SECRET_CLASSIFY_BOOM',
     'v1:',
     'cursor-',
   ]) {
@@ -305,9 +337,13 @@ describe('sync:all exit codes', () => {
     // Permanent code: no retry.
     expect(calls[tokenFor('2')]).toBe(1)
     expect(alerts).toEqual([
-      'Finance sync finished with 1 of 2 institutions failing. 1 institution(s) need re-login.',
+      'sync_partial_failure',
+      'plaid_item_needs_attention',
     ])
-    expect(output).toContain('Alert: sent')
+    expect(result.alerts).toEqual(alerts)
+    expect(output).toContain(
+      '[P2] sync_partial_failure: Sync finished with failures (Institutions failing: 1, Institutions total: 2, Retries: 0) - alert sent',
+    )
     expect(output.at(-1)).toBe(
       'Exit 1: partial failure (some institutions or steps failed)',
     )
@@ -322,9 +358,8 @@ describe('sync:all exit codes', () => {
     expect(result.exitCode).toBe(1)
     expect(result).toMatchObject({ failing: 1, total: 2, loginRequired: 1 })
     expect(calls[tokenFor('2')]).toBeUndefined()
-    expect(alerts).toEqual([
-      'Finance sync finished with 1 of 2 institutions failing. 1 institution(s) need re-login.',
-    ])
+    // Nothing failed to sync this run: only the stuck connection is reported.
+    expect(alerts).toEqual(['plaid_item_needs_attention'])
   })
 
   it('2 when no institution syncs; classify is skipped', async () => {
@@ -339,9 +374,10 @@ describe('sync:all exit codes', () => {
     expect(result.exitCode).toBe(2)
     expect(result.classify).toBeUndefined()
     expect(output).toContain('Classify: skipped (no institution synced)')
-    expect(alerts).toEqual([
-      'Finance sync finished with 2 of 2 institutions failing. 1 institution(s) need re-login. Classification was skipped.',
-    ])
+    expect(alerts).toEqual(['sync_total_failure', 'plaid_item_needs_attention'])
+    expect(output).toContain(
+      '[P1] sync_total_failure: Sync failed completely (Institutions failing: 2, Institutions total: 2) - alert sent',
+    )
     expect(output.at(-1)).toMatch(/^Exit 2: hard failure/)
   })
 
@@ -367,9 +403,10 @@ describe('sync:all exit codes', () => {
       expect(result.classify).toBeUndefined()
       expect(calls).toEqual({})
       expect(output[0]).toBe('Database: unreachable; sync and classify skipped')
-      expect(alerts).toEqual([
-        'Finance sync failed: the database could not be reached. Nothing was synced.',
-      ])
+      expect(alerts).toEqual(['database_unreachable'])
+      expect(output).toContain(
+        '[P1] database_unreachable: Database is unreachable - alert sent',
+      )
     } finally {
       await dead.pool.end()
     }
@@ -396,15 +433,14 @@ describe('sync:all alerts', () => {
       [tokenFor('2')]: 'login',
     })
     const result = await run(client, ['1', '2'], {
-      alert: (message) =>
-        sendDiscordAlert(WEBHOOK, message, {
-          fetch: async () => {
-            throw new Error(`fetch failed for ${WEBHOOK}`)
-          },
-        }),
+      alerter: alerterWith(async () => {
+        throw new Error(`fetch failed for ${WEBHOOK}`)
+      }),
     })
     expect(result.exitCode).toBe(1)
-    expect(output).toContain('Alert: could not be sent (details hidden)')
+    expect(output).toContain(
+      '[P2] sync_partial_failure: Sync finished with failures (Institutions failing: 1, Institutions total: 2, Retries: 0) - alert could not be sent (details hidden)',
+    )
   })
 
   it('a non-2xx response counts as not sent', async () => {
@@ -415,13 +451,67 @@ describe('sync:all alerts', () => {
       [tokenFor('2')]: 'down',
     })
     const result = await run(client, ['1', '2'], {
-      alert: (message) =>
-        sendDiscordAlert(WEBHOOK, message, {
-          fetch: async () => new Response('nope', { status: 500 }),
-        }),
+      alerter: alerterWith(async () => new Response('nope', { status: 500 })),
     })
     expect(result.exitCode).toBe(1)
-    expect(output).toContain('Alert: could not be sent (details hidden)')
+    expect(
+      output.some((l) =>
+        l.endsWith('alert could not be sent (details hidden)'),
+      ),
+    ).toBe(true)
+  })
+
+  it('a success after retries raises only the P3 alert', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'flaky' })
+    const result = await run(client, ['1'])
+    expect(result.exitCode).toBe(0)
+    expect(alerts).toEqual(['sync_succeeded_after_retries'])
+    expect(output).toContain(
+      '[P3] sync_succeeded_after_retries: Sync succeeded after retries (Retries: 2) - alert sent',
+    )
+  })
+
+  it('a classification failure raises classify_errors and keeps its error out', async () => {
+    await makeItem('1')
+    classifyControl.fail = true
+    const { client } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    const result = await run(client, ['1'])
+    expect(result.exitCode).toBe(1)
+    expect(output).toContain('Classify: failed (details hidden)')
+    expect(alerts).toEqual(['classify_errors'])
+    // afterEach also scans every line and payload for SECRET_CLASSIFY_BOOM.
+  })
+
+  it('the P4 run summary is off by default and sent when asked', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'ok',
+    })
+    await run(client, ['1', '2'])
+    expect(alerts).toEqual([])
+
+    const on = createAlerter({
+      config: readAlertConfig({
+        DISCORD_WEBHOOK_URL: WEBHOOK,
+        ALERT_SEND_SUMMARY: 'true',
+      }),
+      log: (line) => output.push(line),
+      send: { fetch: fakeFetch },
+    })
+    const result = await run(client, ['1', '2'], { alerter: on })
+    expect(result.exitCode).toBe(0)
+    expect(alerts).toEqual(['run_summary'])
+    // Counts depend on what the fake Plaid re-sends, so match the shape.
+    expect(
+      output.some((line) =>
+        /^\[P4\] run_summary: Sync run summary \(Institutions synced: 2, Institutions total: 2, Transactions added: \d+, Transactions modified: \d+, Transactions removed: \d+\) - alert sent$/.test(
+          line,
+        ),
+      ),
+    ).toBe(true)
   })
 
   it('reports a missing webhook without failing', async () => {
@@ -431,9 +521,12 @@ describe('sync:all alerts', () => {
       [tokenFor('1')]: 'ok',
       [tokenFor('2')]: 'login',
     })
-    const result = await run(client, ['1', '2'], { alert: undefined })
+    const result = await run(client, ['1', '2'], {
+      alerter: alerterWith(undefined),
+    })
     expect(result.exitCode).toBe(1)
-    expect(output).toContain('Alert: not configured')
+    expect(output.some((l) => l.endsWith('alert not configured'))).toBe(true)
+    expect(fetchCalls).toBe(0)
   })
 })
 

@@ -176,7 +176,7 @@ React 19 + TypeScript + Vite in `fe/`. Setup, commands, and settings are in `fe/
 - **Classification** runs when at least one institution synced, or there are no Plaid items; it's skipped when the database is unreachable or nothing synced.
 - **Exit codes:** 0 success (or lock held), 1 partial failure (an institution failed or needs attention, or classification failed), 2 hard failure (configuration, database unreachable, or nothing synced). Items already in `login_required` or `error` count as failing institutions.
 - **Output:** one counts-only line per step and a line for the exit code. `syncPlaid`'s per-institution lines are not printed, since they name institutions.
-- **Alerts** (`be/src/alerts/discord.ts`): optional `DISCORD_WEBHOOK_URL`. On exit 1 or 2, one generic message with counts only; 5-second timeout; a failed send never changes the exit code.
+- **Alerts** (`be/src/alerts/`): a closed catalog (`catalog.ts`) of alerts with a stable id, severity (P1 to P4), fixed title and fixed hint; the only variable parts are checked counts. `format.ts` builds a Discord embed (severity prefix and color; only P1 can mention a user), `alerter.ts` sends each id at most once per run, and `discord.ts` posts with a 5-second timeout. Settings: `DISCORD_WEBHOOK_URL`, optional `DISCORD_WEBHOOK_URL_P1`, `DISCORD_P1_MENTION`, `ALERT_SEND_SUMMARY`; invalid values are ignored (never printed). `sync:all` and the backup scripts raise alerts; a failed send never changes an exit code. See `docs/ALERTS.md`.
 
 ## Backups
 

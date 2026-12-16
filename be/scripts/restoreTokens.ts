@@ -59,4 +59,4 @@ async function main(): Promise<number> {
   return 0
 }
 
-runCli(main, 'Token restore failed (details hidden)')
+void runCli(main, 'Token restore failed (details hidden)')

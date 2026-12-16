@@ -94,6 +94,17 @@ const envSchema = z.object({
       message: 'must be an https Discord webhook URL',
     })
     .optional(),
+  /**
+   * Other alert settings. Plain optional strings: src/alerts/config.ts
+   * validates them and ignores a bad value (naming the variable, never
+   * printing its value), so a typo here can never stop the server.
+   * DISCORD_WEBHOOK_URL_P1: a separate channel for P1 alerts.
+   * DISCORD_P1_MENTION: a Discord user id to ping on P1 only.
+   * ALERT_SEND_SUMMARY: "true" turns on the P4 run summary.
+   */
+  DISCORD_WEBHOOK_URL_P1: z.string().optional(),
+  DISCORD_P1_MENTION: z.string().optional(),
+  ALERT_SEND_SUMMARY: z.string().optional(),
 })
 
 export type Env = z.infer<typeof envSchema>

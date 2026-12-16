@@ -5,9 +5,9 @@
  *   npm run sync:all
  *
  * Needs DATABASE_URL, TOKEN_ENCRYPTION_KEY, PLAID_CLIENT_ID, PLAID_SECRET,
- * and PLAID_ENV; DISCORD_WEBHOOK_URL is optional. Exit codes: 0 success,
- * 1 partial failure, 2 hard failure. Prints counts only. See
- * src/jobs/syncAll.ts.
+ * and PLAID_ENV; the Discord alert settings are optional (docs/ALERTS.md).
+ * Exit codes: 0 success, 1 partial failure, 2 hard failure. Prints counts
+ * only. See src/jobs/syncAll.ts.
  */
 import {
   type Env,
@@ -16,16 +16,17 @@ import {
   requirePlaidConfig,
   requireTokenEncryptionKey,
 } from '../src/config/env.js'
-import { sendDiscordAlert } from '../src/alerts/discord.js'
+import { createAlerterFromEnv } from '../src/alerts/alerter.js'
 import { createDb } from '../src/db/client.js'
 import { EXIT_MEANINGS, runSyncAll } from '../src/jobs/syncAll.js'
 import { createPlaidClient } from '../src/plaid/client.js'
 import { decryptToken } from '../src/security/tokenCrypto.js'
 
-const CONFIG_ALERT =
-  'Finance sync failed: configuration error. Nothing was synced.'
-
 const log = (line: string) => console.log(line)
+
+// Built from process.env on its own (not from loadEnv), so an alert can still
+// go out when some other setting is what stopped the run.
+const alerter = createAlerterFromEnv(log)
 
 function hardFailure(): number {
   log(`Exit 2: ${EXIT_MEANINGS[2]}`)
@@ -50,14 +51,10 @@ async function main(): Promise<number> {
   try {
     env = loadEnv()
   } catch (error) {
-    // Can't trust any setting, including the webhook: no alert.
     console.error(envMessage(error))
+    await alerter.raise('sync_total_failure')
     return hardFailure()
   }
-  const webhook = env.DISCORD_WEBHOOK_URL
-  const alert = webhook
-    ? (message: string) => sendDiscordAlert(webhook, message)
-    : undefined
 
   let databaseUrl: string
   let plaidConfig: ReturnType<typeof requirePlaidConfig>
@@ -67,13 +64,7 @@ async function main(): Promise<number> {
     requireTokenEncryptionKey(env)
   } catch (error) {
     console.error(envMessage(error))
-    if (alert) {
-      log(
-        (await alert(CONFIG_ALERT))
-          ? 'Alert: sent'
-          : 'Alert: could not be sent (details hidden)',
-      )
-    }
+    await alerter.raise('sync_total_failure')
     return hardFailure()
   }
 
@@ -90,7 +81,7 @@ async function main(): Promise<number> {
       plaid: createPlaidClient(plaidConfig),
       decrypt: decryptToken,
       log,
-      alert,
+      alerter,
       timeZone: env.APP_TIMEZONE,
     })
     return result.exitCode
@@ -107,5 +98,9 @@ main().then(
     // Never print the error itself: it can carry secrets or data.
     console.error('sync:all failed unexpectedly (details hidden)')
     process.exitCode = hardFailure()
+    return alerter.raise('sync_total_failure').then(
+      () => undefined,
+      () => undefined,
+    )
   },
 )
