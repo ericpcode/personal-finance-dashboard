@@ -108,3 +108,12 @@ export function useCategories() {
     staleTime: 5 * 60_000,
   })
 }
+
+/** Each account's latest holdings. */
+export function useHoldings() {
+  const client = useApi()
+  return useQuery({
+    queryKey: ['holdings'],
+    queryFn: () => client.getHoldings(),
+  })
+}

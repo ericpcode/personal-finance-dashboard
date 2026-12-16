@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router'
+import { HoldingsPage } from '@/features/holdings/HoldingsPage.tsx'
 import { AppShell } from '@/app/AppShell.tsx'
-import { StubPage } from '@/app/StubPage.tsx'
 import { UnlockPage } from '@/auth/UnlockPage.tsx'
 import { useAuth } from '@/auth/AuthProvider.tsx'
 import { OverviewPage } from '@/features/overview/OverviewPage.tsx'
@@ -17,7 +17,7 @@ function App() {
         <Route index element={<OverviewPage />} />
         <Route path="transactions" element={<TransactionsPage />} />
         <Route path="spending" element={<SpendingPage />} />
-        <Route path="holdings" element={<StubPage title="Holdings" />} />
+        <Route path="holdings" element={<HoldingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

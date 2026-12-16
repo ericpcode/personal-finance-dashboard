@@ -28,15 +28,17 @@ describe('AppShell', () => {
     expect(within(nav).getByText('coming later')).toBeInTheDocument()
   })
 
-  it('shows "coming soon" on the stub pages', async () => {
-    mockFetch(() => jsonResponse(netWorthFixture))
+  it('opens the real Holdings page, not a stub', async () => {
+    mockFetch(() => jsonResponse({ total_market_value: '0.00', accounts: [] }))
     renderApp({ token: TOKEN })
-    const user = userEvent.setup()
-    for (const name of ['Holdings']) {
-      await user.click(await screen.findByRole('link', { name }))
-      expect(await screen.findByRole('heading', { name })).toBeInTheDocument()
-      expect(screen.getByText('Coming soon.')).toBeInTheDocument()
-    }
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('link', { name: 'Holdings' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Holdings' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Coming soon.')).not.toBeInTheDocument()
+    expect(await screen.findByText(/No holdings yet/)).toBeInTheDocument()
   })
 
   it('opens the real Transactions page, not a stub', async () => {

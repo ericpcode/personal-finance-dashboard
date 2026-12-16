@@ -69,6 +69,19 @@ Five cards, each fetching and failing on its own (skeleton, error with Try again
 - **Accessibility:** every chart has a descriptive `aria-label` and a visually hidden data table with every value. The hidden table is wrapped in an `sr-only` div (not the table itself, which would stretch the page sideways).
 - **Bundle:** ECharts is loaded lazily as its own file the first time a chart is shown, so the unlock screen stays small.
 
+## Holdings page
+
+`/holdings` shows each account's latest positions from `/api/holdings`, with the last four digits and the balance joined in from `/api/accounts`.
+
+- **Groups:** one collapsible group per account, titled like the transactions table ("Institution, Name ••1234", from `accountLabel`). The header is a button with `aria-expanded` and `aria-controls`; every group starts open and nothing is remembered. A group shows its position count, the "as of" date, and **Holdings value**, which is the API's `total_market_value` for that account, never a sum of the rows. The page total is the API's top-level total.
+- **Positions:** a real table (Security, Type, Quantity, Price, Market value) that becomes stacked rows on phones, with no horizontal scroll at 375px. The security name falls back to the ticker, and an `ID:` symbol (Plaid's stand-in for a missing ticker) is never shown. A missing price or market value is a dash (with "No price" or "No market value" for screen readers), never `NaN` or `$0.00`. A group says how many positions have no price and so are not in its value.
+- **Quantity and price are formatted from their strings** (`lib/decimal.ts`): up to 8 decimals, trailing zeros trimmed from quantities, at least two decimals on prices, every digit kept for very large values, never rounded. Money uses `formatMoney`.
+- **Balance beside holdings value:** when `/api/accounts` has a balance for an account, it is shown next to the holdings value, with a note that brokerage cash is part of the balance but not of the holdings. No difference is computed. If `/api/accounts` fails, the page still works: a plainer label and no balance.
+- **Chart:** the 10 largest positions by market value across all accounts, with the overview's bar chart, palette, lazy loading, and a hidden data table. Positions are ranked by comparing the market-value strings (`compareDecimal`), so nothing is added up. A note says how many smaller positions are not shown; there is no "Other" bar and there are no percentages. The same ticker in two accounts is two bars, named by account.
+- **Not shown:** cost basis, gain/loss and percentages. The API returns a cost basis, but the page does not use it, and nothing is derived.
+- **States:** skeleton (no digits), an error with Try again, "No holdings yet. They appear after the first investments sync.", and a note that investments are not liquid (brokerage, retirement, crypto).
+- **Demo mode:** three fake accounts (stocks and an ETF, retirement funds, crypto with fractional quantities), one position with no price, and brokerage and crypto balances a little above their holdings value.
+
 ## Spending page
 
 `/spending` shows one month of spending by category from `/api/spending/categories`.
@@ -135,8 +148,8 @@ src/
   api/        typed client, Zod schemas, errors, query client and hooks
   auth/       AuthProvider (token and session state) and the unlock screen
   demo/       fake data behind the same client interface
-  app/        shell (sidebar or top nav), navigation, stub pages
-  features/   one folder per page (overview, transactions, spending)
+  app/        shell (sidebar or top nav) and navigation
+  features/   one folder per page (overview, transactions, spending, holdings)
   components/ Chart and ThemeToggle; ui/ holds the shadcn components
   lib/        money and date formatting, safe storage, ECharts setup
   security/   Content-Security-Policy builder
