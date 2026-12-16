@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runCli } from '../scripts/backup/cli.js'
+import { runCli, runGuardedCli } from '../scripts/backup/cli.js'
 
 const ROOT = join(import.meta.dirname, '..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -45,9 +45,10 @@ describe('which scripts are stamped (source check)', () => {
   })
 
   it.each(['scripts/backupDb.ts', 'scripts/backupTokens.ts'])(
-    '%s asks runCli to stamp',
+    '%s runs through runGuardedCli, which stamps',
     (file) => {
-      expect(read(file)).toMatch(/stamp: true/)
+      expect(read(file)).toMatch(/runGuardedCli\(/)
+      expect(read(file)).not.toMatch(/runCli\(/)
     },
   )
 
@@ -94,6 +95,25 @@ describe('runCli', () => {
       `${STAMP} Backup failed (details hidden)`,
     )
     expect(process.exitCode).toBe(1)
+  })
+
+  it('runGuardedCli stamps its guard line and its error line', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await runGuardedCli(failing, 'Backup failed (details hidden)', {
+      now: FIXED,
+      guard: {
+        env: {},
+        args: [],
+        read: async () => ({ kind: 'unreadable' }),
+      },
+    })
+    expect(out).toHaveBeenCalledExactlyOnceWith(
+      `${STAMP} jobs: runner setting unavailable (runner_unreadable), running as local`,
+    )
+    expect(err).toHaveBeenCalledExactlyOnceWith(
+      `${STAMP} Backup failed (details hidden)`,
+    )
   })
 
   it('does not stamp for the manual (restore) scripts', async () => {

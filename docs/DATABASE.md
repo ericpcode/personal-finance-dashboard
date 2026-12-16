@@ -34,6 +34,7 @@ Status: the schema, data loading, Plaid sync, classification, encrypted backups,
 | `balance_snapshots` | One balance per account per day. Net worth reads from here. |
 | `import_batches` | Tracks CSV imports so a bad import can be rolled back. |
 | `plaid_items` | One row per linked institution: encrypted access token, sync cursor, status. Nothing references it, and the AI chat's query functions must never read it. |
+| `app_settings` | Small key/value settings. One key today: `jobs_active_runner` (`local` or `container`, enforced by a check constraint), which says which place may run the scheduled jobs. No row means `local`. See "Active runner" below. Nothing reads it except the jobs, and the AI chat's query functions must never read it. |
 | `job_runs` | One row per scheduled job (`sync_all`): first attempt, last attempt, last success, last exit code. Timestamps and a code only. Written best-effort by `sync:all`; read by `alerts:check-stale` (see [ALERTS.md](ALERTS.md)). The chat's query functions must never read it. |
 
 Database-level checks include: `last4` is exactly 4 digits; a `nickname` is null or has a visible character and is at most 60 characters; `category_id` and `category_source` are both set or both null; `transfer_pair_id` only on transfers; Plaid rows need `external_id` and CSV rows need `dedupe_key`; a rule's `min_amount <= max_amount`; trade fees are non-negative.
@@ -282,6 +283,52 @@ Unregister-ScheduledTask -TaskName 'finance-sync-all' -Confirm:$false   # remove
 ```
 
 The task runs only while you're logged on, which is enough for a personal machine. npm runs the script from `be/`, so `be/.env` is found, and the exit code passes through `npm` and `cmd` to `LastTaskResult`. The log holds only the counts-only output above. The new log lines carry no timestamps; the task history in Task Scheduler shows when each run happened.
+
+### Active runner (which place runs the jobs)
+
+Two places can trigger the same scheduled jobs: your Windows Task Scheduler tasks, which run the npm scripts directly, and later a containerized `jobs` service. A setting in the database says which one is allowed to run them, so a job never runs twice. It covers `sync:all`, `alerts:check-stale`, `backup:db`, and `backup:tokens`. Scripts you run by hand and the API server are not guarded.
+
+- **The setting** is the `app_settings` row `jobs_active_runner`, with the value `local` or `container` (a check constraint allows nothing else). **No row means `local`**, so the setup you have today keeps working unchanged.
+- **Each run's identity** is the environment variable `JOBS_RUNNER_ID`: `local` (the default, which is what the Windows tasks are) or `container` (set by the jobs service). Any other value is a configuration error: the job prints `jobs: invalid JOBS_RUNNER_ID (use local or container)`, does nothing else, raises no alert, and exits 2.
+- **At the start** of each job, before anything else, it reads the setting over a short connection of its own (10 second timeout) and prints at most one fixed line:
+
+| What the job finds                           | `local` identity                                                     | `container` identity                                          |
+| -------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------- |
+| The setting names this identity              | runs                                                                 | runs                                                          |
+| The setting names the other identity         | skips: `jobs: skipped, active runner is container`                   | skips: `jobs: skipped, active runner is local`                |
+| No row (unset)                               | runs                                                                 | skips: `jobs: skipped, active runner is local`                |
+| Table missing (migration not applied)        | runs, prints `…unavailable (runner_table_missing), running as local` | skips: `jobs: skipped, runner setting unavailable (runner_table_missing)` |
+| Database error or no `DATABASE_URL`          | runs, prints `…unavailable (runner_unreadable), running as local`    | runs, prints `…unavailable (runner_unreadable), running as container` |
+
+  The last row is deliberate for both identities: a job that cannot reach the database must fail loudly through its normal alert path, not skip silently during an outage. Nothing from an error is ever printed, only these fixed codes.
+- **A skipped run does nothing.** It prints its one timestamped line and exits 0: no `job_runs` row, no alert, no Plaid call, no backup, no Discord message. The scheduler shows the task as succeeded (exit 0).
+- **`--force`** (or `JOBS_FORCE=1`) bypasses the guard for a manual run, without reading the setting, and prints `jobs: guard bypassed (force)`. For example `npm run backup:db -- --force` or `npm run sync:all -- --force`.
+- **`npm run jobs:runner`** reads or changes the setting and prints only fixed text. You run it; nothing else does.
+
+```text
+npm --prefix be run jobs:runner -- --show            # active runner: local (default, no row)
+npm --prefix be run jobs:runner -- --set container   # active runner set to container
+npm --prefix be run jobs:runner -- --set local       # active runner set to local
+```
+
+  It exits 0 when done, 1 if the table is missing (`table missing, run db:migrate first`) or the database cannot be reached, and 2 for bad usage.
+
+**Cutover to the containerized jobs.**
+
+1. Apply the migration (`npm --prefix be run db:migrate`). Until you do, nothing changes: the Windows tasks run as before, and a `container` identity skips with `runner_table_missing`.
+2. `npm --prefix be run jobs:runner -- --show` should print `active runner: local (default, no row)`.
+3. Deploy the jobs service with `JOBS_RUNNER_ID=container` and schedule **all four** jobs there, including `alerts:check-stale`. While `local` is active its runs only print `jobs: skipped, active runner is local`, so you can see it is scheduled and working.
+4. Switch: `npm --prefix be run jobs:runner -- --set container`. Do it between scheduled times: the guard is checked once, when a job starts, so a run already in progress is not stopped.
+5. The Windows tasks now skip with `jobs: skipped, active runner is container`. Disable them when you are comfortable, so they stop writing that line.
+6. Check the next day's output and that no stale alert appears.
+
+**Rollback.** `npm --prefix be run jobs:runner -- --set local`, and re-enable the Windows tasks if you disabled them. The container jobs then skip.
+
+**Limits.**
+
+- **The staleness check is guarded too.** If the setting names `container` and `alerts:check-stale` is not scheduled in the container, nothing checks for stale backups or syncs. Schedule the container jobs, including the staleness check, before switching the runner.
+- **An outage runs both.** If the database cannot be reached, both identities run (see the table). `sync:all` needs the database and fails with its usual alert; a token backup could run twice, which only makes two encrypted files.
+- **The check is made once**, at the start of each run.
 
 ### 11. Encrypted backups
 

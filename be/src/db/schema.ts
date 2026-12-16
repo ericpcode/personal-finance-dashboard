@@ -459,3 +459,28 @@ export const jobRuns = pgTable(
     ),
   ],
 )
+
+/**
+ * Small key/value settings the jobs read. Today one key:
+ * jobs_active_runner, "local" or "container", says which place may run the
+ * scheduled jobs (see jobs/runnerGuard.ts). No row means "local". Only fixed
+ * words are stored; nothing here is data about money, and the chat query
+ * functions must never read it.
+ */
+export const appSettings = pgTable(
+  'app_settings',
+  {
+    key: text('key').primaryKey(),
+    value: text('value').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check('app_settings_key_valid', sql`${t.key} ~ '^[a-z][a-z_]{0,39}$'`),
+    check(
+      'app_settings_runner_valid',
+      sql`${t.key} <> 'jobs_active_runner' or ${t.value} in ('local', 'container')`,
+    ),
+  ],
+)

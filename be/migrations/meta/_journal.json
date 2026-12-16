@@ -43,6 +43,13 @@
       "when": 1797450762029,
       "tag": "0005_old_robin_chapel",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797457293717,
+      "tag": "0006_common_hellion",
+      "breakpoints": true
     }
   ]
 }

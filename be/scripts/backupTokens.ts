@@ -10,14 +10,17 @@
  * backup/tokenBackup.ts.
  */
 import { loadEnv, requireBackupEncryptionKey } from '../src/config/env.js'
+import { withoutForce } from '../src/jobs/runnerGuard.js'
 import { stampedLog } from '../src/logging/timestamp.js'
-import { runCli } from './backup/cli.js'
+import { runGuardedCli } from './backup/cli.js'
 import { assertOutsideRepo, resolveBackupDir } from './backup/paths.js'
 import { backupTokens } from './backup/tokenBackup.js'
 import { resolveTokensDir, SafeError } from './plaidTokenLoader.js'
 
 async function main(): Promise<number> {
-  if (process.argv.length > 2) throw new SafeError('Usage: backup:tokens')
+  if (withoutForce(process.argv.slice(2)).length > 0) {
+    throw new SafeError('Usage: backup:tokens [--force]')
+  }
 
   const env = loadEnv()
   const key = requireBackupEncryptionKey(env)
@@ -34,7 +37,7 @@ async function main(): Promise<number> {
   return 0
 }
 
-void runCli(main, 'Token backup failed (details hidden)', {
+// The guard comes first: a skipped run does nothing else (see runnerGuard.ts).
+void runGuardedCli(main, 'Token backup failed (details hidden)', {
   alertId: 'backup_tokens_failed',
-  stamp: true,
 })

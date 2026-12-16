@@ -10,6 +10,7 @@
  */
 import { type Alerter, createAlerterFromEnv } from '../../src/alerts/alerter.js'
 import type { AlertId } from '../../src/alerts/catalog.js'
+import { runGuarded, type GuardOptions } from '../../src/jobs/runnerGuard.js'
 import {
   stampedError,
   stampedLog,
@@ -45,6 +46,8 @@ export interface CliOptions {
   stamp?: boolean
   /** Clock for the timestamps, for tests. */
   now?: Clock
+  /** For tests: the guard's environment, arguments, and setting reader. */
+  guard?: Pick<GuardOptions, 'env' | 'args' | 'read'>
 }
 
 const plainLog = (line: string) => console.log(line)
@@ -79,4 +82,30 @@ export function runCli(
       await raiseFailure(options)
     },
   )
+}
+
+/**
+ * runCli behind the jobs guard (src/jobs/runnerGuard.ts), for the scheduled
+ * backups. The guard sits outside runCli on purpose: a run that is skipped
+ * (another runner is active) or refused (a bad JOBS_RUNNER_ID) never reaches
+ * runCli, so it can't raise the failure alert. It prints with timestamps.
+ */
+export function runGuardedCli(
+  main: () => Promise<number>,
+  fallback: string,
+  options: CliOptions = {},
+): Promise<void> {
+  return runGuarded(
+    async () => {
+      await runCli(main, fallback, { ...options, stamp: true })
+      return Number(process.exitCode ?? 0)
+    },
+    {
+      log: stampedLog(options.now),
+      logError: stampedError(options.now),
+      ...options.guard,
+    },
+  ).then((code) => {
+    process.exitCode = code
+  })
 }

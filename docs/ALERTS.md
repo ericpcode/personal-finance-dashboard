@@ -161,6 +161,10 @@ Check: sync is recent
 Check: storage and Plaid item limits are checked on Mondays
 ```
 
+### Skipped runs and the staleness check
+
+When two places can run the jobs, `alerts:check-stale` is guarded too (see "Active runner" in `docs/DATABASE.md`). A run that is skipped because another runner is active prints one line and raises nothing: no alert and no `job_runs` row. So the container jobs, including this check, must be scheduled before the runner is switched to `container`; otherwise nothing checks for stale backups or syncs.
+
 ### Scheduled task (Windows Task Scheduler)
 
 Like the sync and backup tasks, this runs for your user and appends its output to a log in the backup folder. Daily at 7 PM; `-StartWhenAvailable` runs a missed start as soon as the computer is on. Adjust the repo path:
