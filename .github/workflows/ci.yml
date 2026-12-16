@@ -33,6 +33,21 @@ jobs:
   be:
     name: Backend
     runs-on: ubuntu-latest
+    services:
+      # Same fake, local-only credentials as docker-compose.yml.
+      test-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pfd_test
+          POSTGRES_PASSWORD: pfd_test_password
+          POSTGRES_DB: pfd_test
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U pfd_test -d pfd_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
     defaults:
       run:
         working-directory: be

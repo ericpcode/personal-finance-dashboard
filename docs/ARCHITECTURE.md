@@ -32,6 +32,43 @@ A private personal finance dashboard with a secondary AI chat tab. The dashboard
 - The model sees only capped query-function results, never account numbers, tokens, or raw database access.
 - The API key stays in the backend.
 
+## Schema
+Defined in `be/src/db/schema.ts`; the comments there are the detailed reference. Every table has a uuid `id`, `created_at`, and `updated_at` (timestamptz). Columns are snake_case; fixed sets are Postgres enums.
+
+| Table | Holds |
+| --- | --- |
+| `institutions` | Banks and brokerages, sourced from `plaid` or `manual` |
+| `accounts` | Accounts per institution, with type and `last4` only (never full numbers) |
+| `transactions` | Cash activity with amount, category, `flow_type`, transfer pairing, and dedupe keys |
+| `categories` | Category tree (`parent_id`) |
+| `category_rules` | Ordered rules that assign categories and optionally `flow_type` |
+| `holdings` | Positions per account per day (`as_of`) |
+| `trades` | Investment activity (buy, sell, dividend, and so on), deduped like transactions |
+| `balance_snapshots` | One balance per account per day |
+| `import_batches` | One row per CSV import, so a batch can be rolled back |
+| `plaid_items` | Plaid connections: encrypted access token, sync cursor, status. Nothing references it, and chat query functions never read it |
+
+**Money and sign convention**
+- Money is `numeric(14,2)`, never float. Share quantities and per-unit prices are `numeric(24,8)`.
+- Positive = money in, negative = money out. Plaid reports the opposite, so the importer flips the sign. Balances follow the same rule: credit card debt is negative.
+
+**Dedupe**
+- Plaid rows: unique `(account_id, external_id)` where `external_id` is set.
+- CSV rows: indexed `dedupe_key` built from date, amount, and normalized description. It isn't unique, because two identical purchases on one day are legitimate.
+
+**Flow rules** (every transaction has a `flow_type`)
+- `income`: direct deposits and other real earnings.
+- `expense`: spending. Refunds are positive expenses that net against spending. Incoming Zelle defaults to a refund unless a rule says income. Zelle to other people is an expense.
+- `transfer`: money between the owner's own accounts (card payments, moves between bank, Venmo, and brokerage). Both legs share a `transfer_pair_id`. Match on equal and opposite amounts in different owned accounts within about 3 days.
+- Spending and income totals exclude transfers.
+
+**Category rules**
+- Active rules run in ascending `priority`; the first match wins.
+- A rule matches `description` or `merchant` by `contains`, `equals`, or `regex`, optionally limited to one account and a signed amount range.
+- A match sets the category, `category_source = rule`, and `flow_type` if the rule overrides it.
+- `category_source = manual` is never overwritten by rules or re-syncs.
+- Rule patterns hold real payee data, so they live in the database only.
+
 ## Repo structure
 ```
 personal-finance-dashboard/
@@ -78,7 +115,6 @@ personal-finance-dashboard/
 - A demo/share mode uses seeded fake data so the app can be shown without revealing real finances.
 
 ## Open questions
-- Schema (accounts, transactions, categories, holdings, import sources)
 - Demo mode design (separate seeded database vs. flag)
 - Hosting target for the backend container (must be able to join a Tailscale tailnet)
 - Whether the UI needs its own login on top of Tailscale

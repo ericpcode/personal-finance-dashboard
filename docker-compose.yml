@@ -7,8 +7,10 @@ services:
       POSTGRES_USER: pfd_test
       POSTGRES_PASSWORD: pfd_test_password
       POSTGRES_DB: pfd_test
+    # Host port stays below 49152: Windows reserves ranges in the dynamic
+    # port range for Hyper-V, and those ranges can change after a reboot.
     ports:
-      - '127.0.0.1:54329:5432'
+      - '127.0.0.1:15432:5432'
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
