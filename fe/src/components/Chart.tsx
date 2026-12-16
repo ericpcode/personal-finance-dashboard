@@ -9,6 +9,8 @@ type ChartProps = {
   /** Screen-reader description of what the chart shows. */
   ariaLabel: string
   className?: string
+  /** Pixel height; default is 16rem. */
+  height?: number
 }
 
 /**
@@ -19,7 +21,7 @@ type ChartProps = {
  * Money values passed in `option` must already be chart numbers (see
  * toChartNumber); text shown to the user should come from formatMoney.
  */
-export function Chart({ option, ariaLabel, className }: ChartProps) {
+export function Chart({ option, ariaLabel, className, height }: ChartProps) {
   const { resolved } = useTheme()
   const container = useRef<HTMLDivElement>(null)
   const chart = useRef<ECharts | null>(null)
@@ -64,6 +66,7 @@ export function Chart({ option, ariaLabel, className }: ChartProps) {
       ref={container}
       role="img"
       aria-label={ariaLabel}
+      style={height ? { height } : undefined}
       className={cn('h-64 w-full', className)}
     />
   )

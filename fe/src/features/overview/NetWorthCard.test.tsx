@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { jsonResponse, netWorthFixture } from '@/test/fixtures.ts'
-import { mockFetch, renderApp } from '@/test/render.tsx'
+import { mockApi, mockFetch, renderApp } from '@/test/render.tsx'
 
 const TOKEN = 'fake-token-for-tests-0123456789abcdef0123'
 
@@ -99,11 +99,13 @@ describe('NetWorthCard', () => {
 
   it('shows an error with a working retry', async () => {
     let fail = true
-    mockFetch(() =>
-      fail ? jsonResponse({}, 500) : jsonResponse(netWorthFixture),
-    )
+    mockApi({
+      netWorth: () =>
+        fail ? jsonResponse({}, 500) : jsonResponse(netWorthFixture),
+    })
     renderApp({ token: TOKEN })
 
+    // Only the net worth card fails; the other cards load.
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Net worth could not be loaded',
     )
@@ -111,7 +113,7 @@ describe('NetWorthCard', () => {
     await userEvent
       .setup()
       .click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByText('$3,100.00')).toBeInTheDocument()
+    expect(await within(card()).findByText('$3,100.00')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 

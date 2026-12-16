@@ -32,7 +32,7 @@ export function AppShell() {
 
         <nav
           aria-label="Main"
-          className="col-span-2 row-start-2 flex gap-1 overflow-x-auto md:flex-col md:overflow-visible"
+          className="col-span-2 row-start-2 flex min-w-0 gap-1 overflow-x-auto md:flex-col md:overflow-visible"
         >
           {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
             <NavLink

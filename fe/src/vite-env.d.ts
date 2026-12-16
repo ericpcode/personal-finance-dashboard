@@ -8,6 +8,8 @@ interface ImportMetaEnv {
   readonly VITE_API_BASE_URL?: string
   /** "true" builds a demo-only app: fake data, no network calls. */
   readonly VITE_DEMO?: string
+  /** IANA time zone that decides "which month is now" (default America/New_York). */
+  readonly VITE_APP_TIMEZONE?: string
 }
 
 interface ImportMeta {

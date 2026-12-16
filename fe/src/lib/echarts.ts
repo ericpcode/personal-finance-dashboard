@@ -4,29 +4,46 @@
  * BarChart or PieChart), nothing else gets bundled. Canvas renderer only, so
  * no inline SVG styles are needed under the Content-Security-Policy.
  */
-import { LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent } from 'echarts/components'
+import { BarChart, LineChart } from 'echarts/charts'
+import {
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+} from 'echarts/components'
 import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
+import { DARK_PALETTE, LIGHT_PALETTE } from './chartColors.ts'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
+echarts.use([
+  LineChart,
+  BarChart,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+  CanvasRenderer,
+])
 
 const font =
   'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
 
-// One accent line color, neutral text and grid. Light and dark variants.
-echarts.registerTheme('pfd-light', {
-  color: ['#2a55a8', '#6b7280', '#9ca3af'],
-  backgroundColor: 'transparent',
-  textStyle: { color: '#525252', fontFamily: font },
-  axisPointer: { lineStyle: { color: '#a3a3a3' } },
-})
-echarts.registerTheme('pfd-dark', {
-  color: ['#7ca7f0', '#9ca3af', '#6b7280'],
-  backgroundColor: 'transparent',
-  textStyle: { color: '#b8b8b8', fontFamily: font },
-  axisPointer: { lineStyle: { color: '#737373' } },
-})
+// Base themes use the shared palette (series colors are also set explicitly
+// by each chart's option builder, so a series has the same color everywhere).
+for (const [name, palette] of [
+  ['pfd-light', LIGHT_PALETTE],
+  ['pfd-dark', DARK_PALETTE],
+] as const) {
+  echarts.registerTheme(name, {
+    color: [
+      palette.netWorth,
+      palette.cash,
+      palette.investments,
+      palette.spending,
+    ],
+    backgroundColor: 'transparent',
+    textStyle: { color: palette.text, fontFamily: font },
+    axisPointer: { lineStyle: { color: palette.other } },
+  })
+}
 
 export { echarts }
 export type { EChartsCoreOption } from 'echarts/core'

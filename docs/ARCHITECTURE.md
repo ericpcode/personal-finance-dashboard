@@ -151,7 +151,10 @@ React 19 + TypeScript + Vite in `fe/`. Setup, commands, and settings are in `fe/
 - **Money:** strings from the API, only formatted (`lib/money.ts`, string operations, no `parseFloat`). The backend computes every total. ESLint bans `Number()`, `parseFloat`, and `parseInt` in `src/`; the one exception, `lib/chartNumber.ts`, feeds chart axes. Expenses arrive negative; flip the sign only for display where it reads better.
 - **Unlock:** the access token is typed by the user, checked with a cheap call (`/api/accounts`) before it is accepted, and kept in `sessionStorage`, or in `localStorage` if "remember on this device" is ticked. It is never bundled or put in a `VITE_*` variable. Any 401 clears it and returns to the unlock screen; the Lock button does the same. This is a second layer behind Tailscale, not a login (see the roadmap).
 - **Demo mode:** `VITE_DEMO=true` (or "Try demo data" on the unlock screen) serves fake data from `src/demo/` through the same `ApiClient` interface with no API calls, and shows a "Demo data" banner. Tests check the demo responses against the real schemas.
-- **Shell:** sidebar on wide screens, top nav on narrow ones. Overview has the net worth card; Transactions, Spending, and Holdings are stubs; Chat is disabled until the AI tab exists.
+- **Shell:** sidebar on wide screens, top nav on narrow ones. Overview is built; Transactions, Spending, and Holdings are stubs; Chat is disabled until the AI tab exists.
+- **Overview:** net worth, net worth history (30 days to "All", the API's 731-day maximum), this month against last month, income vs spending for 12 months, and top spending categories. Each card loads and fails independently. "Which month is now" uses `APP_TIMEZONE` (`src/lib/time.ts`, same default as the backend) and dates are formatted from their parts, never `new Date("YYYY-MM-DD")`.
+- **Charts:** one fixed, colorblind-safe color per series (contrast checked by a test in both themes); investments dashed, spending striped, amounts written on bars; every chart has an `aria-label` and a hidden data table. Tooltip text is built from the original money strings with no inline styles (the CSP forbids them). ECharts is its own lazily loaded file.
+- **The one money-math exception:** `sumMoney()` (exact BigInt cents) builds the "Other" category bar, since the API returns every category but no rest-of-total. Everything else is formatting only.
 
 ### Frontend security
 
@@ -217,7 +220,7 @@ personal-finance-dashboard/
 │  │  ├─ auth/                unlock screen and token handling
 │  │  ├─ demo/                fake data behind the same client interface
 │  │  ├─ app/                 shell, navigation, stub pages
-│  │  ├─ features/            one folder per page (overview so far)
+│  │  ├─ features/            one folder per page (overview: cards, chart options)
 │  │  ├─ components/          Chart, ThemeToggle, and ui/ (shadcn)
 │  │  ├─ lib/                 money formatting, storage, ECharts setup
 │  │  ├─ security/            Content-Security-Policy builder

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -62,6 +62,12 @@ describe('demo data matches the real API schemas', () => {
   })
 })
 
+// The history table repeats the figure, so look inside the net worth card.
+async function netWorthCard(text: string) {
+  const card = await screen.findByRole('region', { name: 'Net worth' })
+  return within(card).findByText(text)
+}
+
 describe('demo mode', () => {
   it('makes zero network calls and shows the demo banner', async () => {
     const fetchMock = mockFetch(() => {
@@ -76,7 +82,7 @@ describe('demo mode', () => {
       await screen.findByText(/Demo data: fake accounts/),
     ).toBeInTheDocument()
     // Fake net worth (whole-dollar demo constants) renders through the real card.
-    expect(await screen.findByText('$56,250.00')).toBeInTheDocument()
+    expect(await netWorthCard('$56,250.00')).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
     expect(window.sessionStorage.getItem(TOKEN_KEY)).toBeNull()
     expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull()
@@ -106,7 +112,7 @@ describe('demo mode', () => {
     expect(
       await screen.findByText(/Demo data: fake accounts/),
     ).toBeInTheDocument()
-    expect(await screen.findByText('$56,250.00')).toBeInTheDocument()
+    expect(await netWorthCard('$56,250.00')).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /lock|exit demo/i }),
     ).not.toBeInTheDocument()

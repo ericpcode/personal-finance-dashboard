@@ -32,7 +32,11 @@ export default defineConfig([
     // a string into a JavaScript number is how precision is lost, so it is
     // banned in app code. The one exception, lib/chartNumber.ts, feeds charts.
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/lib/chartNumber.ts', 'src/**/*.test.{ts,tsx}'],
+    ignores: [
+      'src/lib/chartNumber.ts',
+      'src/lib/time.ts', // dates, not money
+      'src/**/*.test.{ts,tsx}',
+    ],
     rules: {
       'no-restricted-syntax': [
         'error',

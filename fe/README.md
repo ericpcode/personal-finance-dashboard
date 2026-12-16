@@ -34,6 +34,7 @@ Copy `.env.example` to `.env` if you need any of these. **Everything starting wi
 | Variable            | Where it applies | What it does                                                                                                                               |
 | ------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `VITE_API_BASE_URL` | build            | Origin of the API, only if it is not served from the same origin. Also added to the Content-Security-Policy and needs CORS on the backend. |
+| `VITE_APP_TIMEZONE` | build            | IANA time zone that decides which month is "now" (default `America/New_York`). Keep it equal to the backend's `APP_TIMEZONE`.              |
 | `VITE_DEMO`         | build and dev    | `true` builds a demo-only app: fake data, no network calls, no unlock screen.                                                              |
 | `DEV_API_TARGET`    | dev server only  | Where `/api` is forwarded (default `http://127.0.0.1:3000`). Never bundled.                                                                |
 
@@ -49,6 +50,24 @@ Copy `.env.example` to `.env` if you need any of these. **Everything starting wi
 ## Demo mode
 
 `VITE_DEMO=true`, or **Try demo data** on the unlock screen, serves fake accounts and round amounts from `src/demo/` through the same client interface as the real API, with no API calls. A "Demo data" banner is always visible. A test checks every demo response against the real response schemas so the two cannot drift. **Exit demo** returns to the unlock screen (a `VITE_DEMO` build has no way out).
+
+## Overview page
+
+Five cards, each fetching and failing on its own (skeleton, error with Try again, friendly empty state), so one broken endpoint never blanks the page. "This month" and "Income vs spending" share one `/api/summary/monthly` request, so they load and fail together.
+
+| Card                    | Endpoint                   | Notes                                                                                                                                                                                                                                                      |
+| ----------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Net worth               | `/api/net-worth`           | Cash and investments separated; investments labeled not liquid                                                                                                                                                                                             |
+| Net worth history       | `/api/net-worth/history`   | Net worth, cash, investments. Ranges: 30 days, 90 days, 1 year, **All (up to 2 years)**, which is the API's 731-day maximum. Fewer than 2 points shows "History builds daily, N day so far." instead of a chart; up to 60 points get a marker on every day |
+| This month              | `/api/summary/monthly`     | Income, Spent (flipped to positive), Net, with last month beside it. No deltas or percentages (that would be money math). A month where refunds exceed spending shows a negative Spent marked "net refund"                                                 |
+| Income vs spending      | `/api/summary/monthly`     | Grouped bars for up to 12 months; empty months before the first activity are left out                                                                                                                                                                      |
+| Top spending categories | `/api/spending/categories` | Top 8 plus Other. The month total above the bars is the API's `total`                                                                                                                                                                                      |
+
+- **"Which month is now"** comes from `APP_TIMEZONE` in `src/lib/time.ts` (default `America/New_York`). Dates are never parsed with `new Date("YYYY-MM-DD")`; date math goes through `Date.UTC` on parts.
+- **Top categories rules:** categories with no net spend (refunds exceeded spending) are left out of the top rows and of Other. Uncategorized is always its own labeled row; if it would fall into Other it takes the last top slot instead, so it is never hidden.
+- **Charts:** one fixed color per series in every chart (`src/lib/chartColors.ts`, Okabe-Ito based, at least 4.5:1 against the card in light and dark, enforced by a test). Color is not the only cue: investments is dashed with square markers, spending bars are striped, and amounts are written at the end of the category bars. Tooltips and labels are formatted from the original money strings. Value-axis ticks are ECharts-generated numbers shown compactly (`$12k`) and are a rough guide only. Tooltips contain no inline `style` attributes, because the Content-Security-Policy forbids them.
+- **Accessibility:** every chart has a descriptive `aria-label` and a visually hidden data table with every value. The hidden table is wrapped in an `sr-only` div (not the table itself, which would stretch the page sideways).
+- **Bundle:** ECharts is loaded lazily as its own file the first time a chart is shown, so the unlock screen stays small.
 
 ## Layout
 
@@ -67,7 +86,8 @@ src/
 
 ## Conventions
 
-- **Money is a string.** The API sends `"-12360.00"`; the frontend only formats it (`formatMoney`) and never does arithmetic on it: the backend computes totals. ESLint bans `Number()`, `parseFloat`, and `parseInt` in `src/`. The only exception is `lib/chartNumber.ts`, which converts a value to feed a chart axis. Expenses arrive negative; flip the sign only for display where it reads better.
+- **Money is a string.** The API sends `"-12360.00"`; the frontend only formats it (`formatMoney`) and never does arithmetic on it: the backend computes totals. ESLint bans `Number()`, `parseFloat`, and `parseInt` in `src/`. Exceptions: `lib/chartNumber.ts` converts a value to feed a chart, and `lib/time.ts` does date arithmetic (not money). Expenses arrive negative; `flipSign` (a string operation) flips them for display only.
+- **The one money-math exception is `sumMoney()`** in `lib/money.ts`: an exact sum in BigInt integer cents, used only for the "Other" bar of the spending chart, because the API returns every category but no rest-of-total. It throws on anything that is not a two-decimal money string. Do not use it for anything else; if a page needs a total, the backend should compute it.
 - **Responses are validated** with Zod at the API boundary. A response in the wrong shape throws instead of rendering.
 - **Never log** tokens, request headers, or response bodies. Error messages are generic.
 - **shadcn/ui:** components live in `src/components/ui/`. Add one with `npx shadcn@latest add <name>`, then check where it landed (the CLI may need the files moved into `src/components/ui/`) and that it imports `cn` from `@/lib/utils`.
