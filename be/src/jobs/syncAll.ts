@@ -9,6 +9,9 @@
  * - Classification runs if at least one institution synced (or there are no
  *   Plaid items at all), and is skipped on a hard failure.
  * - Exit codes: 0 success, 1 partial failure, 2 hard failure.
+ * - Last attempt and last success (exit 0 or 1) are recorded in job_runs for
+ *   alerts:check-stale. Best effort: it never fails or changes the sync, and a
+ *   problem prints only a fixed code (jobRuns.ts).
  * - Alerts come from the closed catalog (src/alerts/catalog.ts): fixed text
  *   and counts only, each id at most once per run. See docs/ALERTS.md.
  *
@@ -24,6 +27,7 @@ import type { AlertId } from '../alerts/catalog.js'
 import { readAlertConfig } from '../alerts/config.js'
 import type { AlertFields } from '../alerts/format.js'
 import type { Database } from '../db/client.js'
+import { createJobRunRecorder, type JobRunRecorder } from './jobRuns.js'
 import { accounts, plaidItems } from '../db/schema.js'
 import type { PlaidSyncClient } from '../plaid/client.js'
 import { type RetryOptions, withRetries } from '../plaid/retry.js'
@@ -50,6 +54,8 @@ export interface SyncAllOptions {
   log: (line: string) => void
   /** Raises catalog alerts. Without one, alerts print as "not configured". */
   alerter?: Alerter
+  /** Records last attempt and last success. Defaults to the job_runs table. */
+  jobRuns?: JobRunRecorder
   retry?: RetryOptions
   lockKey?: number
   now?: () => Date
@@ -168,8 +174,23 @@ export async function runSyncAll(
   const alerter =
     options.alerter ??
     createAlerter({ config: readAlertConfig({}), log: options.log })
+  const recorder = options.jobRuns ?? createJobRunRecorder(options.db)
+  const now = () => options.now?.() ?? new Date()
+  // Best effort: a failure here is reported as a fixed code and changes
+  // nothing about the sync (missing table, dropped connection, anything).
+  const record = async (step: () => Promise<string | null>): Promise<void> => {
+    let code: string | null
+    try {
+      code = await step()
+    } catch {
+      code = 'job_runs_failed'
+    }
+    if (code) log(`Job runs: not recorded (${code})`)
+  }
+  let recordRun = false
   const finish: Finish = async (exitCode, raises = []) => {
     result.exitCode = exitCode
+    if (recordRun) await record(() => recorder.finish(exitCode, now()))
     for (const [id, fields] of raises) {
       let outcome: string
       try {
@@ -215,6 +236,8 @@ export async function runSyncAll(
     }
 
     try {
+      recordRun = true
+      await record(() => recorder.attempt(now()))
       return await runLocked(options, result, finish)
     } finally {
       try {

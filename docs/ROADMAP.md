@@ -46,7 +46,8 @@ What is done and what is left. For how the database layer was built, see [DATABA
 
 - [ ] Copy backups offsite, keep both encryption keys in a password manager, and run a restore drill periodically.
 - [x] Add alerts for backup failures, with severity levels (P1 to P4) and a closed alert catalog. See `docs/ALERTS.md`.
-- [ ] Staleness check for alerts: `backup_stale`, `sync_stale`, and the weekly storage and Plaid item limit checks, with a scheduled task (alerts are in the catalog; nothing raises them yet).
+- [x] Staleness check (`alerts:check-stale`): `backup_stale`, `sync_stale`, `database_unreachable`, and the weekly storage and Plaid item limit checks, with a scheduled task. See `docs/ALERTS.md`.
+- [ ] A heartbeat outside this PC (for example a ping the staleness check sends to an external service), so a PC that is off all day is noticed.
 - [ ] Use `sslmode=verify-full` for database connections.
 - [ ] Turn on GitHub secret scanning and push protection for this public repo, and keep dependencies updated.
 - [ ] Restrict database network access if the plan allows it.
