@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isDiscordWebhookUrl } from '../alerts/discord.js'
 
 /** AES-256 needs exactly 32 key bytes. */
 export const TOKEN_ENCRYPTION_KEY_BYTES = 32
@@ -49,6 +50,16 @@ const envSchema = z.object({
   BACKUP_ENCRYPTION_KEY: z.string().optional(),
   BACKUP_DIR: z.string().optional(),
   PG_DOCKER_IMAGE: z.string().optional(),
+  /**
+   * Discord webhook for sync:all failure alerts. Optional; checked only when
+   * set. Holds a secret token, so it is never printed.
+   */
+  DISCORD_WEBHOOK_URL: z
+    .string()
+    .refine(isDiscordWebhookUrl, {
+      message: 'must be an https Discord webhook URL',
+    })
+    .optional(),
 })
 
 export type Env = z.infer<typeof envSchema>

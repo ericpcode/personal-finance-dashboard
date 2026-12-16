@@ -21,6 +21,7 @@
     "import:plaid-tokens": "tsx --env-file=.env scripts/importPlaidTokens.ts",
     "sync:plaid": "tsx --env-file=.env scripts/syncPlaid.ts",
     "classify:run": "tsx --env-file=.env scripts/classify.ts",
+    "sync:all": "tsx --env-file=.env scripts/syncAll.ts",
     "backup:db": "tsx --env-file=.env scripts/backupDb.ts",
     "backup:tokens": "tsx --env-file=.env scripts/backupTokens.ts",
     "restore:check": "tsx --env-file=.env scripts/restoreCheck.ts",
