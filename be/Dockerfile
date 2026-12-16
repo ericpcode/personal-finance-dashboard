@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Build context is be/ only: docker build -t pfd-be be
 
 FROM node:26-slim AS build

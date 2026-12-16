@@ -55,7 +55,7 @@ jobs:
             case "$file" in
               # Shared config: affects both projects. Checked first, so
               # fe/.npmrc and be/.npmrc run both too.
-              .github/workflows/* | .npmrc | */.npmrc | .gitattributes)
+              .github/workflows/* | .github/scripts/* | .npmrc | */.npmrc | .gitattributes)
                 fe=true
                 be=true
                 ;;
@@ -154,8 +154,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # Pure shell with a stub docker: no network, a few seconds.
+      - name: Test the build retry script
+        run: bash .github/scripts/docker-build-retry.test.sh
+      # Retries only registry and network errors (for example a Docker Hub
+      # rate limit on this shared runner). See docs/CI.md.
       - name: Build be/Dockerfile (no push)
-        run: docker build --file be/Dockerfile --tag pfd-be:ci be
+        run: bash .github/scripts/docker-build-retry.sh --file be/Dockerfile --tag pfd-be:ci be
 
   # The single required check for branch protection. Skipped jobs count as
   # success; a failed or cancelled job fails this one.
