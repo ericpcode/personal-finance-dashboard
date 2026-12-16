@@ -1,0 +1,7 @@
+# Use LF everywhere so files match Prettier on every OS.
+* text=auto eol=lf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.ico binary
