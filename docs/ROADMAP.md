@@ -20,7 +20,9 @@ What is done and what is left. For how the database layer was built, see [DATABA
 ### Product features
 
 - [x] **Read API**: typed query functions and GET endpoints for net worth (and its history), monthly summary, spending by category, transactions, accounts, and holdings, behind an optional bearer token. See [API.md](API.md). The AI chat will reuse the query functions.
-- [ ] **Dashboard pages**: accounts and holdings. The shell, the overview, the filterable transactions table, and the spending page are done.
+- [ ] **Accounts page**: a page for accounts. The shell, the overview, the filterable transactions table, the spending page, and the holdings page are done.
+- [x] **Holdings page**: positions grouped by account (collapsible), with the account balance beside the holdings value, and a bar chart of the 10 largest positions. See the frontend README.
+- [ ] **Trades history page** (needs a `/api/trades` endpoint).
 - [x] **Spending page**: spending by category for any of the last 24 months or a whole year, ranked bars with subcategory drill-down, and links into the matching transactions.
 - [x] **Transactions page**: a filterable table (dates, account, category tree plus Uncategorized, type) with filters in the URL and "Load more" cursor paging.
 - [x] **Net worth history chart**: on the overview. It shows a "history builds daily" note until there are two days of snapshots.

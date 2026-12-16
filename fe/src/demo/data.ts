@@ -63,7 +63,8 @@ const ACCOUNTS = [
     type: 'brokerage',
     institution: 'Sample Brokerage',
     last4: '3333',
-    balance: 30000,
+    // Includes some cash that is not in the holdings (see the holdings below).
+    balance: 25000,
     bucket: 'investments',
   },
   {
@@ -73,6 +74,15 @@ const ACCOUNTS = [
     institution: 'Sample Brokerage',
     last4: '4444',
     balance: 18000,
+    bucket: 'investments',
+  },
+  {
+    id: 'demo-crypto',
+    bankName: 'Demo Crypto Wallet',
+    type: 'crypto',
+    institution: 'Sample Exchange',
+    last4: '7777',
+    balance: 5000,
     bucket: 'investments',
   },
   {
@@ -101,6 +111,14 @@ const ACCOUNTS = [
 /** The display name, as the API returns it: the nickname if set, else the bank's. */
 const displayName = (a: (typeof ACCOUNTS)[number]): string =>
   'nickname' in a ? a.nickname : a.bankName
+// What each investment account's positions add up to (the API computes this;
+// here it is written out). Brokerage and crypto balances are a little higher:
+// they include cash that is not part of the holdings.
+const DEMO_HOLDINGS_VALUE: Record<string, string> = {
+  'demo-brokerage': '23000.00',
+  'demo-retirement': '18000.00',
+  'demo-crypto': '4953.70',
+}
 const accountById = (id: string) => ACCOUNTS.find((a) => a.id === id)
 
 // Fake categories, in the order the real /api/categories returns them: each
@@ -175,7 +193,8 @@ export function createDemoData(now: Date = new Date()) {
       last4: a.last4,
       balance: money(a.balance),
       as_of: today,
-      holdings_value: a.bucket === 'investments' ? money(a.balance) : null,
+      holdings_value:
+        a.id in DEMO_HOLDINGS_VALUE ? DEMO_HOLDINGS_VALUE[a.id] : null,
       bucket: a.bucket,
       stale: false,
     })),
@@ -484,23 +503,27 @@ export function createDemoData(now: Date = new Date()) {
     }))
     .reverse()
 
+  // Fake positions, written as the API sends them: strings, quantities and
+  // prices with 8 decimals, market value with 2.
   const position = (
     symbol: string,
-    name: string,
-    quantity: number,
-    price: number,
+    name: string | null,
+    type: string | null,
+    quantity: string,
+    price: string | null,
+    marketValue: string | null,
   ) => ({
     symbol,
     security_name: name,
-    security_type: 'equity',
-    quantity: `${quantity}.00000000`,
-    price: `${price}.00000000`,
-    market_value: money(quantity * price),
+    security_type: type,
+    quantity,
+    price,
+    market_value: marketValue,
     cost_basis: null,
   })
 
   const holdings: Holdings = {
-    total_market_value: money(48000),
+    total_market_value: '45953.70',
     accounts: [
       {
         account_id: 'demo-brokerage',
@@ -508,12 +531,50 @@ export function createDemoData(now: Date = new Date()) {
         institution: 'Sample Brokerage',
         account_type: 'brokerage',
         as_of: today,
-        total_market_value: money(30000),
-        unpriced: 0,
+        total_market_value: DEMO_HOLDINGS_VALUE['demo-brokerage'],
+        unpriced: 1,
         positions: [
-          position('DEMOA', 'Demo Corp A', 100, 150),
-          position('DEMOB', 'Demo Corp B', 200, 50),
-          position('DEMOC', 'Demo Corp C', 50, 100),
+          position(
+            'DEMOA',
+            'Demo Corp A',
+            'equity',
+            '100.00000000',
+            '100.00000000',
+            '10000.00',
+          ),
+          position(
+            'DEMOB',
+            'Demo Corp B',
+            'equity',
+            '100.00000000',
+            '50.00000000',
+            '5000.00',
+          ),
+          position(
+            'DEMOC',
+            'Demo Corp C',
+            'equity',
+            '40.00000000',
+            '100.00000000',
+            '4000.00',
+          ),
+          position(
+            'DEMOE',
+            'Demo Index ETF',
+            'etf',
+            '50.00000000',
+            '80.00000000',
+            '4000.00',
+          ),
+          // No price from the data source: shown with dashes, left out of totals.
+          position(
+            'DEMOX',
+            'Demo Thinly Traded Corp',
+            'equity',
+            '12.00000000',
+            null,
+            null,
+          ),
         ],
       },
       {
@@ -522,11 +583,52 @@ export function createDemoData(now: Date = new Date()) {
         institution: 'Sample Brokerage',
         account_type: 'retirement',
         as_of: today,
-        total_market_value: money(18000),
+        total_market_value: DEMO_HOLDINGS_VALUE['demo-retirement'],
         unpriced: 0,
         positions: [
-          position('DEMOF', 'Demo Fund F', 120, 100),
-          position('DEMOG', 'Demo Fund G', 60, 100),
+          position(
+            'DEMOF',
+            'Demo Fund F',
+            'mutual fund',
+            '120.00000000',
+            '100.00000000',
+            '12000.00',
+          ),
+          position(
+            'DEMOG',
+            'Demo Fund G',
+            'mutual fund',
+            '60.00000000',
+            '100.00000000',
+            '6000.00',
+          ),
+        ],
+      },
+      {
+        account_id: 'demo-crypto',
+        account_name: displayName(accountById('demo-crypto')!),
+        institution: 'Sample Exchange',
+        account_type: 'crypto',
+        as_of: today,
+        total_market_value: DEMO_HOLDINGS_VALUE['demo-crypto'],
+        unpriced: 0,
+        positions: [
+          position(
+            'DEMOBTC',
+            'Demo Coin',
+            'cryptocurrency',
+            '0.12345678',
+            '30000.00000000',
+            '3703.70',
+          ),
+          position(
+            'DEMOETH',
+            'Demo Token',
+            'cryptocurrency',
+            '1.25000000',
+            '1000.00000000',
+            '1250.00',
+          ),
         ],
       },
     ],
