@@ -12,20 +12,23 @@ Backend for the personal finance dashboard: Node + TypeScript (ESM), Express, an
 
 Run these from `be/`, or from the repo root with `npm --prefix be run <script>`.
 
-| Script                        | What it does                                                                                         |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `npm run dev`                 | Start with reload (tsx watch)                                                                        |
-| `npm run build`               | Compile to `dist/`                                                                                   |
-| `npm run start`               | Run the compiled server                                                                              |
-| `npm run test`                | Run tests once with Vitest                                                                           |
-| `npm run lint`                | Lint with ESLint                                                                                     |
-| `npm run typecheck`           | Run TypeScript without emitting                                                                      |
-| `npm run format`              | Format with Prettier                                                                                 |
-| `npm run db:generate`         | Generate SQL migrations from `src/db/schema.ts` into `migrations/`                                   |
-| `npm run db:migrate`          | Apply migrations to the database in `DATABASE_URL`                                                   |
-| `npm run import:plaid-tokens` | Load Plaid token files into `plaid_items`, encrypted (owner only; add `-- --dry-run` to check first) |
+| Script                        | What it does                                                                                                           |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                 | Start with reload (tsx watch)                                                                                          |
+| `npm run build`               | Compile to `dist/`                                                                                                     |
+| `npm run start`               | Run the compiled server                                                                                                |
+| `npm run test`                | Run tests once with Vitest                                                                                             |
+| `npm run lint`                | Lint with ESLint                                                                                                       |
+| `npm run typecheck`           | Run TypeScript without emitting                                                                                        |
+| `npm run format`              | Format with Prettier                                                                                                   |
+| `npm run db:generate`         | Generate SQL migrations from `src/db/schema.ts` into `migrations/`                                                     |
+| `npm run db:migrate`          | Apply migrations to the database in `DATABASE_URL`                                                                     |
+| `npm run import:plaid-tokens` | Load Plaid token files into `plaid_items`, encrypted (owner only; add `-- --dry-run` to check first)                   |
+| `npm run sync:plaid`          | Sync Plaid accounts, balances, and transactions (owner only; add `-- --item "<institution name>"` for one institution) |
 
 drizzle-kit reads `DATABASE_URL` from the environment, so export it in your shell (or load `.env`) before running the `db:*` scripts. `import:plaid-tokens` loads `be/.env` itself (Node's `--env-file`) and reads `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, and optionally `PLAID_TOKENS_DIR` from it. `be/.env` must exist, and variables already set in your shell take precedence over the file.
+
+`sync:plaid` also loads `be/.env` itself. It needs `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `PLAID_CLIENT_ID`, `PLAID_SECRET`, and `PLAID_ENV` (`sandbox` or `production`); the Plaid variables are optional for the server and CI. It prints only institution names, counts, and Plaid error codes, and exits 1 if any institution failed. It syncs items with status `active` only; an item that needs a new login is marked `login_required` and skipped until it is re-linked and set back to `active`.
 
 ## Docker
 

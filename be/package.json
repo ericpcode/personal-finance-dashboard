@@ -18,12 +18,14 @@
     "format:check": "prettier --check .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "import:plaid-tokens": "tsx --env-file=.env scripts/importPlaidTokens.ts"
+    "import:plaid-tokens": "tsx --env-file=.env scripts/importPlaidTokens.ts",
+    "sync:plaid": "tsx --env-file=.env scripts/syncPlaid.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
     "pg": "^8.23.1",
+    "plaid": "^52.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
