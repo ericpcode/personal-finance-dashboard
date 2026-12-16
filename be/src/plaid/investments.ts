@@ -9,7 +9,11 @@ import type { Database } from '../db/client.js'
 import { holdings, trades } from '../db/schema.js'
 import type { PlaidSyncClient } from './client.js'
 import { daysBefore } from './dates.js'
-import { LocalSyncError } from './errors.js'
+import {
+  accountKind,
+  resolveResponseAccounts,
+  type AccountKind,
+} from './accounts.js'
 import { mapHoldings, mapTrade, type MappedTrade } from './mapping.js'
 
 /** First sync of an account: how far back to load trades. */
@@ -26,36 +30,75 @@ function chunks<T>(items: T[], size: number): T[][] {
   return out
 }
 
+/** The item an investments step runs for. */
+export interface ItemRef {
+  institutionId: string
+  institutionSource: 'plaid' | 'manual'
+}
+
+/** Accounts an investments step created or had to skip, by kind only. */
+export interface AccountReport {
+  created: AccountKind[]
+  skipped: AccountKind[]
+}
+
+export interface HoldingsResult extends AccountReport {
+  written: number
+  /** plaid_account_id -> accounts.id for every account in the response */
+  resolved: Map<string, string>
+}
+
 /**
  * Replace today's holdings for every investment account Plaid returns, one
  * DB transaction per account, so closed positions disappear. Earlier days are
- * never touched: history accumulates one day at a time. Returns the number of
- * holdings written.
+ * never touched: history accumulates one day at a time.
+ *
+ * Accounts are resolved one at a time (see resolveResponseAccounts): one we
+ * don't have yet is created from the response, and one that can't be used is
+ * skipped without stopping the others. Holdings that name an account the
+ * response doesn't list are skipped too.
  */
 export async function syncHoldings(args: {
   plaid: PlaidSyncClient
   db: Database
   accessToken: string
-  /** plaid_account_id -> our accounts.id */
+  item: ItemRef
+  /** plaid_account_id -> our accounts.id, accounts already known */
   accountIds: Map<string, string>
   today: string
-}): Promise<number> {
-  const { plaid, db, accessToken, accountIds, today } = args
+}): Promise<HoldingsResult> {
+  const { plaid, db, accessToken, item, accountIds, today } = args
   const res = await plaid.investments.getHoldings({ access_token: accessToken })
   const mapped = mapHoldings(res.holdings, res.securities)
 
+  const { resolved, created, skipped } = await resolveResponseAccounts({
+    db,
+    institutionId: item.institutionId,
+    institutionSource: item.institutionSource,
+    responseAccounts: res.accounts,
+    known: accountIds,
+  })
+
   const byAccount = new Map<string, typeof mapped>()
-  for (const a of res.accounts) byAccount.set(a.account_id, [])
+  for (const id of resolved.keys()) byAccount.set(id, [])
+  const listed = new Set(res.accounts.map((a) => a.account_id))
   for (const h of mapped) {
     const list = byAccount.get(h.plaidAccountId)
-    if (!list) throw new LocalSyncError('UNKNOWN_ACCOUNT')
-    list.push(h)
+    if (list) {
+      list.push(h)
+    } else if (!listed.has(h.plaidAccountId)) {
+      // A holding for an account the response never described.
+      if (!skipped.some((k) => k.key === h.plaidAccountId)) {
+        skipped.push(accountKind(h.plaidAccountId, null, null))
+      }
+    }
+    // Otherwise the account was listed but skipped; already reported.
   }
 
   let written = 0
   for (const [plaidAccountId, rows] of byAccount) {
-    const accountId = accountIds.get(plaidAccountId)
-    if (!accountId) throw new LocalSyncError('UNKNOWN_ACCOUNT')
+    const accountId = resolved.get(plaidAccountId)
+    if (!accountId) continue
     await db.transaction(async (tx) => {
       await tx
         .delete(holdings)
@@ -78,7 +121,7 @@ export async function syncHoldings(args: {
     })
     written += rows.length
   }
-  return written
+  return { written, resolved, created, skipped }
 }
 
 type TradesPage = Awaited<
@@ -114,7 +157,7 @@ async function fetchTrades(
   return pages
 }
 
-export interface TradeCounts {
+export interface TradeCounts extends AccountReport {
   added: number
   updated: number
 }
@@ -133,11 +176,13 @@ export async function syncTrades(args: {
   db: Database
   accessToken: string
   /** plaid_account_id -> our accounts.id, investment accounts only */
+  item: ItemRef
+  /** plaid_account_id -> accounts.id, the accounts to request */
   accountIds: Map<string, string>
   now: Date
 }): Promise<TradeCounts> {
-  const { plaid, db, accessToken, accountIds, now } = args
-  const counts: TradeCounts = { added: 0, updated: 0 }
+  const { plaid, db, accessToken, item, accountIds, now } = args
+  const counts: TradeCounts = { added: 0, updated: 0, created: [], skipped: [] }
   if (accountIds.size === 0) return counts
 
   const haveTrades = new Set(
@@ -182,12 +227,31 @@ export async function syncTrades(args: {
   const securities = new Map(
     pages.flatMap((p) => p.securities).map((s) => [s.security_id, s]),
   )
+
+  // The response can list accounts we didn't ask for or don't have yet.
+  const { resolved, created, skipped } = await resolveResponseAccounts({
+    db,
+    institutionId: item.institutionId,
+    institutionSource: item.institutionSource,
+    responseAccounts: pages.flatMap((p) => p.accounts),
+    known: accountIds,
+  })
+  counts.created = created
+  counts.skipped = skipped
+
   const mapped = new Map<string, MappedTrade & { accountId: string }>()
   for (const t of pages.flatMap((p) => p.investment_transactions)) {
     const m = mapTrade(t, securities)
     if (!m) continue
-    const accountId = accountIds.get(m.plaidAccountId)
-    if (!accountId) throw new LocalSyncError('UNKNOWN_ACCOUNT')
+    const accountId =
+      accountIds.get(m.plaidAccountId) ?? resolved.get(m.plaidAccountId)
+    if (!accountId) {
+      // Not usable: counted once per account, never fails the item.
+      if (!skipped.some((k) => k.key === m.plaidAccountId)) {
+        skipped.push(accountKind(m.plaidAccountId, null, null))
+      }
+      continue
+    }
     mapped.set(`${accountId}\u0000${m.externalId}`, { ...m, accountId })
   }
 

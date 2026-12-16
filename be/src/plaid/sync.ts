@@ -20,6 +20,11 @@ import {
   plaidItems,
   transactions,
 } from '../db/schema.js'
+import {
+  describeKinds,
+  type AccountKind,
+  upsertPlaidAccount,
+} from './accounts.js'
 import type { PlaidSyncClient } from './client.js'
 import { localDate } from './dates.js'
 import {
@@ -33,8 +38,6 @@ import {
 import { syncHoldings, syncTrades } from './investments.js'
 import {
   balanceAmount,
-  lastFour,
-  mapAccountType,
   mapTransaction,
   type MappedTransaction,
 } from './mapping.js'
@@ -66,6 +69,9 @@ export interface ItemCounts {
   holdings: number
   tradesAdded: number
   tradesUpdated: number
+  /** Accounts created from an investments response, and ones skipped. */
+  accountsCreated: number
+  accountsSkipped: number
 }
 
 // Re-exported for the CLI and tests.
@@ -148,30 +154,7 @@ async function syncAccounts(
 
   return db.transaction(async (tx) => {
     for (const a of plaidAccounts) {
-      await tx
-        .insert(accounts)
-        .values({
-          institutionId: item.institutionId,
-          plaidAccountId: a.account_id,
-          name: a.name,
-          type: mapAccountType(a.type, a.subtype),
-          last4: lastFour(a.mask),
-        })
-        .onConflictDoUpdate({
-          target: accounts.plaidAccountId,
-          set: {
-            name: sql`excluded.name`,
-            type: sql`excluded.type`,
-            last4: sql`excluded.last4`,
-            isActive: true,
-            updatedAt: new Date(),
-          },
-          // Leave unchanged rows alone so a re-run changes nothing.
-          setWhere: sql`${accounts.name} is distinct from excluded.name
-            or ${accounts.type} is distinct from excluded.type
-            or ${accounts.last4} is distinct from excluded.last4
-            or ${accounts.isActive} is distinct from true`,
-        })
+      await upsertPlaidAccount(tx, item.institutionId, a)
     }
 
     const rows = await tx
@@ -377,6 +360,8 @@ async function syncItem(
     holdings: 0,
     tradesAdded: 0,
     tradesUpdated: 0,
+    accountsCreated: 0,
+    accountsSkipped: 0,
   }
   const parts = [`${counts.accounts} accounts upserted`]
   const failures: string[] = []
@@ -415,6 +400,8 @@ async function syncItem(
     })
   }
 
+  // Accounts Plaid calls investment accounts. Holdings can add to this map
+  // (an account may have another Plaid type, or be missing from accounts/get).
   const investmentAccountIds = new Map<string, string>()
   for (const a of response.accounts) {
     const id = accountIds.get(a.account_id)
@@ -422,19 +409,32 @@ async function syncItem(
       investmentAccountIds.set(a.account_id, id)
     }
   }
-  if (
-    only !== 'transactions' &&
-    products.includes('investments') &&
-    investmentAccountIds.size > 0
-  ) {
+  const itemRef = {
+    institutionId: item.institutionId,
+    institutionSource: item.institutionSource,
+  }
+  // Each account counted once, however many steps met it. The key is only for
+  // that; output uses the Plaid type and subtype.
+  const created = new Map<string, AccountKind>()
+  const skipped = new Map<string, AccountKind>()
+  const report = (r: { created: AccountKind[]; skipped: AccountKind[] }) => {
+    for (const k of r.created) created.set(k.key, k)
+    for (const k of r.skipped) skipped.set(k.key, k)
+  }
+
+  if (only !== 'transactions' && products.includes('investments')) {
     await product('holdings', async () => {
-      counts.holdings = await syncHoldings({
+      const h = await syncHoldings({
         plaid,
         db,
         accessToken,
+        item: itemRef,
         accountIds: investmentAccountIds,
         today,
       })
+      counts.holdings = h.written
+      for (const [k, v] of h.resolved) investmentAccountIds.set(k, v)
+      report(h)
       return `holdings ${counts.holdings} upserted`
     })
     await product('trades', async () => {
@@ -442,13 +442,30 @@ async function syncItem(
         plaid,
         db,
         accessToken,
+        item: itemRef,
         accountIds: investmentAccountIds,
         now,
       })
       counts.tradesAdded = t.added
       counts.tradesUpdated = t.updated
+      report(t)
       return `trades ${t.added} added / ${t.updated} updated`
     })
+  }
+
+  // A created account can't also be skipped; count each account once.
+  for (const k of created.keys()) skipped.delete(k)
+  counts.accountsCreated = created.size
+  counts.accountsSkipped = skipped.size
+  if (created.size > 0) {
+    parts.push(
+      `${created.size} ${created.size === 1 ? 'account' : 'accounts'} created from investments (${describeKinds([...created.values()])})`,
+    )
+  }
+  if (skipped.size > 0) {
+    parts.push(
+      `${skipped.size} ${skipped.size === 1 ? 'account' : 'accounts'} skipped in investments (${describeKinds([...skipped.values()])})`,
+    )
   }
 
   return { counts, parts, failures }
@@ -500,6 +517,8 @@ export async function syncPlaid(options: SyncOptions): Promise<SyncSummary> {
     holdings: 0,
     tradesAdded: 0,
     tradesUpdated: 0,
+    accountsCreated: 0,
+    accountsSkipped: 0,
   }
 
   for (const item of items) {
@@ -532,6 +551,12 @@ export async function syncPlaid(options: SyncOptions): Promise<SyncSummary> {
       `holdings ${total.holdings} upserted`,
       `trades ${total.tradesAdded} added / ${total.tradesUpdated} updated`,
     )
+  }
+  if (total.accountsCreated > 0) {
+    sections.push(`${total.accountsCreated} accounts created from investments`)
+  }
+  if (total.accountsSkipped > 0) {
+    sections.push(`${total.accountsSkipped} accounts skipped in investments`)
   }
   log(
     `Total: ${total.items - total.failed}/${total.items} institutions synced, ` +
