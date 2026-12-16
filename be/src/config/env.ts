@@ -8,7 +8,7 @@ export const TOKEN_ENCRYPTION_KEY_BYTES = 32
  * Node's decoder silently skips invalid characters, so the re-encode check
  * rejects anything that isn't strict base64.
  */
-function isValidTokenKey(value: string): boolean {
+function isValidKey(value: string): boolean {
   const bytes = Buffer.from(value, 'base64')
   return (
     bytes.length === TOKEN_ENCRYPTION_KEY_BYTES &&
@@ -29,7 +29,7 @@ const envSchema = z.object({
    */
   TOKEN_ENCRYPTION_KEY: z
     .string()
-    .refine(isValidTokenKey, {
+    .refine(isValidKey, {
       message: `must be base64 that decodes to exactly ${TOKEN_ENCRYPTION_KEY_BYTES} bytes`,
     })
     .optional(),
@@ -40,6 +40,15 @@ const envSchema = z.object({
   PLAID_CLIENT_ID: z.string().min(1).optional(),
   PLAID_SECRET: z.string().min(1).optional(),
   PLAID_ENV: z.enum(['sandbox', 'production']).optional(),
+  /**
+   * Backup settings, used only by the backup and restore scripts. Kept as
+   * plain optional strings so a bad backup key never stops the server;
+   * requireBackupEncryptionKey() and requirePgDockerImage() validate them
+   * when a backup script starts.
+   */
+  BACKUP_ENCRYPTION_KEY: z.string().optional(),
+  BACKUP_DIR: z.string().optional(),
+  PG_DOCKER_IMAGE: z.string().optional(),
 })
 
 export type Env = z.infer<typeof envSchema>
@@ -97,4 +106,45 @@ export function requirePlaidConfig(env: Env): PlaidConfig {
     secret: env.PLAID_SECRET,
     env: env.PLAID_ENV,
   }
+}
+
+/**
+ * Return BACKUP_ENCRYPTION_KEY as key bytes. Throws (naming the variable,
+ * never the value) if it is unset, isn't base64 for exactly 32 bytes, or is
+ * the same key as TOKEN_ENCRYPTION_KEY.
+ */
+export function requireBackupEncryptionKey(env: Env): Buffer {
+  const value = env.BACKUP_ENCRYPTION_KEY
+  if (!value) throw new Error('BACKUP_ENCRYPTION_KEY is not set')
+  if (!isValidKey(value)) {
+    throw new Error(
+      `BACKUP_ENCRYPTION_KEY must be base64 that decodes to exactly ${TOKEN_ENCRYPTION_KEY_BYTES} bytes`,
+    )
+  }
+  const key = Buffer.from(value, 'base64')
+  if (
+    env.TOKEN_ENCRYPTION_KEY &&
+    Buffer.from(env.TOKEN_ENCRYPTION_KEY, 'base64').equals(key)
+  ) {
+    throw new Error(
+      'BACKUP_ENCRYPTION_KEY must be different from TOKEN_ENCRYPTION_KEY',
+    )
+  }
+  return key
+}
+
+export const DEFAULT_PG_DOCKER_IMAGE = 'postgres:18'
+
+/**
+ * PG_DOCKER_IMAGE, or postgres:18. Must look like an image reference, so it
+ * can't be read as a docker option.
+ */
+export function requirePgDockerImage(env: Env): string {
+  const image = env.PG_DOCKER_IMAGE?.trim() || DEFAULT_PG_DOCKER_IMAGE
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(image)) {
+    throw new Error(
+      'PG_DOCKER_IMAGE must be a Docker image name like postgres:18',
+    )
+  }
+  return image
 }
