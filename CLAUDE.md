@@ -29,14 +29,16 @@ Package manager: npm, in each project separately. Run from the repo root with `-
 - Build: `npm --prefix fe run build`, `npm --prefix be run build`
 - Drizzle (be only): `npm --prefix be run db:generate`, `npm --prefix be run db:migrate`
 
-Planned tooling (confirm when scaffolding): Vite (fe), Vitest, ESLint + Prettier. Script names above are the convention; create them when the projects are scaffolded.
+Tooling: Vite (fe), Express (be), Vitest, ESLint + Prettier in both projects. TypeScript is pinned to 6.0 until typescript-eslint supports 7.
 
 ## Hard rules
 - Never read, edit, print, or commit secrets: `.env*` (including `plaid-test/.env`), Plaid tokens or keys, and database URLs. The repo is public.
 - `plaid-test/` is gitignored and must stay that way. Reading the Quickstart code there is fine; copy only the code you need into `be/`, never its env or credential files.
 - Never put real account data (balances, transactions, account names, merchants) in logs, tests, fixtures, docs, commit messages, or Discord alerts.
+- No real names, payees, merchants, rule patterns, or amounts in committed files (code, tests, seed data, docs, comments). Use fake examples like "ACME LANDLORD". Categorization rules (for example, the rent payee) live in the database only.
 - Use Plaid sandbox credentials or fake seed data for development and tests, never Production tokens.
 - AI chat answers must come from real database queries through defined query functions, never from LLM estimates.
+- The AI chat sees only capped results from defined query functions: no account numbers, tokens, or raw DB access. The API key stays in the backend.
 - The app is read-only with respect to money: nothing may move funds.
 - Keep a demo/share mode (seeded fake data) separate from real data.
 
@@ -57,4 +59,8 @@ Planned tooling (confirm when scaffolding): Vite (fe), Vitest, ESLint + Prettier
 ## Conventions
 - TypeScript strict mode in both `fe/` and `be/`.
 - Schema changes go through Drizzle migrations, never manual edits to the database.
-- Add or update tests with each change (details TODO once the test runner is chosen).
+- Money is `numeric(14,2)`, never float. Positive = money in, negative = money out (flip Plaid's sign at import).
+- Drizzle returns `numeric` as a string. Never `parseFloat` or `Number()` it; convert to integer cents (or use a decimal library) for math, and format back to a string only for display.
+- Every transaction has a `flow_type`: `income`, `expense`, or `transfer`. Transfers (between my own accounts) are excluded from spending and income totals. Refunds are positive expenses. Zelle to other people is an expense; incoming Zelle defaults to a refund unless a rule says income.
+- Tests use Vitest; DB tests run against the local docker-compose Postgres.
+- Add or update tests with each change.
