@@ -24,6 +24,8 @@ const query = z.strictObject({
   to: isoDate.optional(),
   account_id: uuid.optional(),
   category_id: uuid.optional(),
+  // Only "true" is accepted: there is no "false" filter, just leave it out.
+  uncategorized: z.literal('true').optional(),
   flow_type: flowTypeParam.optional(),
 })
 
@@ -33,6 +35,10 @@ export function transactionsRouter({ db }: RouteContext): Router {
     const q = parseQuery(query, req)
     if (q.from && q.to && q.from > q.to) {
       throw new ApiError('invalid_request', ['from', 'to'])
+    }
+    // Either one category, or the rows with none; never both.
+    if (q.uncategorized && q.category_id) {
+      throw new ApiError('invalid_request', ['category_id', 'uncategorized'])
     }
     if (q.cursor) {
       try {
@@ -52,6 +58,7 @@ export function transactionsRouter({ db }: RouteContext): Router {
         to: q.to,
         accountId: q.account_id,
         categoryId: q.category_id,
+        uncategorized: q.uncategorized === 'true',
         flowType: q.flow_type,
       }),
     )

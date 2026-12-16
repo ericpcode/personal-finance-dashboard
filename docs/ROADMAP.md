@@ -11,6 +11,7 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [x] Classification: transfer matching, categories from Plaid, and category rules
 - [x] Encrypted database and token backups, with a restore check and a weekly schedule
 - [x] Daily scheduled sync and classify, with generic Discord alerts on failure
+- [x] Read API additions for filters: `GET /api/categories` and `uncategorized=true` on `/api/transactions`
 - [x] Dashboard shell: Tailwind and shadcn/ui, routing, token unlock screen, demo mode, and the net worth card
 - [x] Overview page: net worth history chart, this month vs last month, income vs spending, and top spending categories
 

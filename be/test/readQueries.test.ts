@@ -4,6 +4,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { listAccounts } from '../src/db/queries/accounts.js'
+import { listCategories } from '../src/db/queries/categories.js'
+import type { Db } from '../src/db/queries/run.js'
 import { getHoldings } from '../src/db/queries/holdings.js'
 import { getNetWorth, getNetWorthHistory } from '../src/db/queries/netWorth.js'
 import { getSpendingByCategory } from '../src/db/queries/spending.js'
@@ -12,7 +14,9 @@ import {
   decodeCursor,
   encodeCursor,
   InvalidCursorError,
+  InvalidFilterError,
   listTransactions,
+  type TransactionsFilter,
 } from '../src/db/queries/transactions.js'
 import { FAKE, fakeId } from '../src/db/seed/fakeData.js'
 import { seedFakeDb } from './seedDb.js'
@@ -431,6 +435,246 @@ describe('listTransactions', () => {
     ]) {
       expect(() => decodeCursor(bad)).toThrow(InvalidCursorError)
     }
+  })
+})
+
+describe('listCategories', () => {
+  it('returns every category as a flattened tree: parents before their children', async () => {
+    const categories = await listCategories(ctx.db)
+    expect(categories).toEqual([
+      { id: C.food, name: 'Food and Drink', parent_id: null },
+      { id: C.groceries, name: 'Groceries', parent_id: C.food },
+      { id: C.restaurants, name: 'Restaurants', parent_id: C.food },
+      { id: C.housing, name: 'Housing', parent_id: null },
+      { id: C.rent, name: 'Rent', parent_id: C.housing },
+      { id: C.income, name: 'Income', parent_id: null },
+      { id: C.paycheck, name: 'Paycheck', parent_id: C.income },
+    ])
+  })
+
+  it('exposes only id, name, and parent_id', async () => {
+    for (const category of await listCategories(ctx.db)) {
+      expect(Object.keys(category).sort()).toEqual(['id', 'name', 'parent_id'])
+    }
+  })
+
+  it('orders by name ignoring case, keeping each parent with its children', async () => {
+    const ids = [fakeId('cat', 901), fakeId('cat', 902), fakeId('cat', 903)]
+    await ctx.pool.query(
+      `insert into categories (id, name, parent_id) values
+         ($1, 'apple', null), ($2, 'Zebra', null), ($3, 'banana', $1)`,
+      ids,
+    )
+    try {
+      const names = (await listCategories(ctx.db)).map((c) => c.name)
+      expect(names).toEqual([
+        'apple',
+        'banana',
+        'Food and Drink',
+        'Groceries',
+        'Restaurants',
+        'Housing',
+        'Rent',
+        'Income',
+        'Paycheck',
+        'Zebra',
+      ])
+    } finally {
+      // Children first: the parent reference restricts deletes.
+      await ctx.pool.query('delete from categories where id = $1', [ids[2]])
+      await ctx.pool.query('delete from categories where id = any($1)', [
+        [ids[0], ids[1]],
+      ])
+    }
+  })
+
+  it('returns an empty list when there are no categories', async () => {
+    // A stand-in handle whose query finds no rows.
+    const none = {
+      execute: () => Promise.resolve({ rows: [] }),
+    } as unknown as Db
+    const empty = await listCategories(none)
+    expect(empty).toEqual([])
+  })
+})
+
+describe('listTransactions: uncategorized filter', () => {
+  const all = { limit: 200 }
+  const extraIds = [901, 902, 903, 904].map((n) => fakeId('txn', n))
+
+  /** Fake rows with no category: income, a pending expense, a refund, and a transfer. */
+  async function addUncategorizedExtras() {
+    await ctx.pool.query(
+      `insert into transactions (id, account_id, date, amount, description, source, external_id, flow_type, pending)
+       values ($1, $5, '2026-06-12', '2500.00', 'FAKE UNCATEGORIZED DEPOSIT', 'plaid', 'fake-ext-901', 'income', false),
+              ($2, $5, '2026-06-12', '-7.00', 'FAKE UNCATEGORIZED PENDING', 'plaid', 'fake-ext-902', 'expense', true),
+              ($3, $6, '2026-06-12', '15.00', 'FAKE UNCATEGORIZED REFUND', 'plaid', 'fake-ext-903', 'expense', false),
+              ($4, $5, '2026-06-12', '-50.00', 'FAKE EXTRA TRANSFER', 'plaid', 'fake-ext-904', 'transfer', false)`,
+      [...extraIds, A.checking, A.card],
+    )
+  }
+  async function removeExtras() {
+    await ctx.pool.query('delete from transactions where id = any($1)', [
+      extraIds,
+    ])
+  }
+
+  it('returns rows with no category, and leaves transfers out', async () => {
+    const page = await listTransactions(ctx.db, { ...all, uncategorized: true })
+    // Seed: two uncategorized expenses. The card-payment transfer legs also
+    // have no category, but they are transfers, so they are not included.
+    expect(page.items.map((t) => t.id)).toEqual([
+      fakeId('txn', 14),
+      fakeId('txn', 13),
+    ])
+    expect(page.items.every((t) => t.category_id === null)).toBe(true)
+    expect(page.items.some((t) => t.flow_type === 'transfer')).toBe(false)
+    const transfers = await listTransactions(ctx.db, {
+      ...all,
+      flowType: 'transfer',
+    })
+    expect(transfers.items.every((t) => t.category_id === null)).toBe(true)
+  })
+
+  it('includes income, refunds, and pending rows with no category, but never transfers', async () => {
+    await addUncategorizedExtras()
+    try {
+      const everything = await listTransactions(ctx.db, all)
+      const expected = everything.items
+        .filter((t) => t.category_id === null && t.flow_type !== 'transfer')
+        .map((t) => t.id)
+      const page = await listTransactions(ctx.db, {
+        ...all,
+        uncategorized: true,
+      })
+      expect(page.items.map((t) => t.id)).toEqual(expected)
+      expect(page.items.map((t) => t.description).sort()).toEqual([
+        'FAKE UNCATEGORIZED DEPOSIT',
+        'FAKE UNCATEGORIZED PENDING',
+        'FAKE UNCATEGORIZED REFUND',
+        'FAKE UNCATEGORIZED SHOP',
+        'FAKE VENDING MACHINE',
+      ])
+      expect(page.items.find((t) => t.pending)?.description).toBe(
+        'FAKE UNCATEGORIZED PENDING',
+      )
+      expect(page.items.map((t) => t.description)).not.toContain(
+        'FAKE EXTRA TRANSFER',
+      )
+    } finally {
+      await removeExtras()
+    }
+  })
+
+  it('combines with the other filters', async () => {
+    await addUncategorizedExtras()
+    try {
+      const ids = async (f: Partial<TransactionsFilter>) =>
+        (
+          await listTransactions(ctx.db, { ...all, uncategorized: true, ...f })
+        ).items
+          .map((t) => t.description)
+          .sort()
+
+      // Date range (inclusive): a day with none, and the day with them all.
+      expect(await ids({ from: '2026-06-13' })).toEqual([])
+      expect(await ids({ to: '2026-06-11' })).toEqual([])
+      expect(await ids({ from: '2026-06-12', to: '2026-06-12' })).toHaveLength(
+        5,
+      )
+      // Account.
+      expect(await ids({ accountId: A.card })).toEqual([
+        'FAKE UNCATEGORIZED REFUND',
+        'FAKE UNCATEGORIZED SHOP',
+        'FAKE VENDING MACHINE',
+      ])
+      expect(await ids({ accountId: A.checking })).toEqual([
+        'FAKE UNCATEGORIZED DEPOSIT',
+        'FAKE UNCATEGORIZED PENDING',
+      ])
+      // Flow type: income and expense work; transfers never match.
+      expect(await ids({ flowType: 'income' })).toEqual([
+        'FAKE UNCATEGORIZED DEPOSIT',
+      ])
+      expect(await ids({ flowType: 'expense' })).toHaveLength(4)
+      expect(await ids({ flowType: 'transfer' })).toEqual([])
+      // Several at once.
+      expect(
+        await ids({
+          accountId: A.card,
+          flowType: 'expense',
+          from: '2026-06-12',
+          to: '2026-06-12',
+        }),
+      ).toHaveLength(3)
+    } finally {
+      await removeExtras()
+    }
+  })
+
+  it('pages with a cursor, in order, with no repeats and no gaps', async () => {
+    await addUncategorizedExtras()
+    try {
+      const full = await listTransactions(ctx.db, {
+        ...all,
+        uncategorized: true,
+      })
+      expect(full.items).toHaveLength(5)
+      for (const limit of [1, 2, 3]) {
+        const seen: string[] = []
+        let cursor: string | undefined
+        let pages = 0
+        do {
+          const page = await listTransactions(ctx.db, {
+            limit,
+            cursor,
+            uncategorized: true,
+          })
+          expect(page.items.length).toBeLessThanOrEqual(limit)
+          seen.push(...page.items.map((t) => t.id))
+          cursor = page.next_cursor ?? undefined
+          pages++
+        } while (cursor)
+        expect(seen, `limit ${limit}`).toEqual(full.items.map((t) => t.id))
+        expect(pages).toBe(Math.ceil(5 / limit))
+      }
+    } finally {
+      await removeExtras()
+    }
+  })
+
+  it('pages through rows that share a date using the id tie-break', async () => {
+    // The seed's two uncategorized rows are on the same day.
+    const first = await listTransactions(ctx.db, {
+      limit: 1,
+      uncategorized: true,
+    })
+    expect(first.items.map((t) => t.id)).toEqual([fakeId('txn', 14)])
+    expect(first.next_cursor).not.toBeNull()
+    const second = await listTransactions(ctx.db, {
+      limit: 1,
+      uncategorized: true,
+      cursor: first.next_cursor ?? undefined,
+    })
+    expect(second.items.map((t) => t.id)).toEqual([fakeId('txn', 13)])
+    expect(second.next_cursor).toBeNull()
+  })
+
+  it('does not change a query that leaves it out, and false-y is the same as unset', async () => {
+    const unset = await listTransactions(ctx.db, all)
+    const off = await listTransactions(ctx.db, { ...all, uncategorized: false })
+    expect(off).toEqual(unset)
+    expect(unset.items).toHaveLength(14)
+  })
+
+  it('refuses to combine with a specific category', async () => {
+    await expect(
+      listTransactions(ctx.db, {
+        ...all,
+        uncategorized: true,
+        categoryId: C.food,
+      }),
+    ).rejects.toThrow(InvalidFilterError)
   })
 })
 

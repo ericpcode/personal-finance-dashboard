@@ -69,6 +69,61 @@ describe('GET /api/accounts', () => {
   })
 })
 
+describe('GET /api/categories', () => {
+  it('lists every category as { id, name, parent_id }, parents before children', async () => {
+    const res = await api().get('/api/categories')
+    expect(res.status).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(Object.keys(res.body)).toEqual(['categories'])
+    expect(res.body.categories).toEqual([
+      { id: FAKE.category.food, name: 'Food and Drink', parent_id: null },
+      {
+        id: FAKE.category.groceries,
+        name: 'Groceries',
+        parent_id: FAKE.category.food,
+      },
+      {
+        id: FAKE.category.restaurants,
+        name: 'Restaurants',
+        parent_id: FAKE.category.food,
+      },
+      { id: FAKE.category.housing, name: 'Housing', parent_id: null },
+      {
+        id: FAKE.category.rent,
+        name: 'Rent',
+        parent_id: FAKE.category.housing,
+      },
+      { id: FAKE.category.income, name: 'Income', parent_id: null },
+      {
+        id: FAKE.category.paycheck,
+        name: 'Paycheck',
+        parent_id: FAKE.category.income,
+      },
+    ])
+  })
+
+  it('returns names and ids only: no counts, amounts, or rule patterns', async () => {
+    const res = await api().get('/api/categories')
+    for (const category of res.body.categories) {
+      expect(Object.keys(category).sort()).toEqual(['id', 'name', 'parent_id'])
+    }
+    expect(res.text).not.toMatch(/amount|count|pattern|priority/i)
+  })
+
+  it('takes no parameters', async () => {
+    for (const q of ['foo=bar', 'parent_id=1', 'include_inactive=true']) {
+      const res = await api().get(`/api/categories?${q}`)
+      expect(res.status, q).toBe(400)
+      expect(res.body.error.code).toBe('invalid_request')
+    }
+  })
+
+  it('serves GET only', async () => {
+    const res = await api().post('/api/categories')
+    expect(res.status).toBe(404)
+  })
+})
+
 describe('GET /api/net-worth', () => {
   it('returns the totals, as_of, and the per-account breakdown', async () => {
     const res = await api().get('/api/net-worth')
@@ -368,6 +423,113 @@ describe('GET /api/transactions', () => {
     ])
   })
 
+  describe('uncategorized filter', () => {
+    const descriptions = (res: {
+      body: { items: { description: string }[] }
+    }) => res.body.items.map((t) => t.description)
+
+    it('returns rows with no category and leaves transfers out', async () => {
+      const res = await api().get('/api/transactions?uncategorized=true')
+      expect(res.status).toBe(200)
+      expect(res.body.items.map((t: { id: string }) => t.id)).toEqual([
+        fakeId('txn', 14),
+        fakeId('txn', 13),
+      ])
+      expect(descriptions(res)).toEqual([
+        'FAKE VENDING MACHINE',
+        'FAKE UNCATEGORIZED SHOP',
+      ])
+      expect(
+        res.body.items.every(
+          (t: { category_id: unknown; category_name: unknown }) =>
+            t.category_id === null && t.category_name === null,
+        ),
+      ).toBe(true)
+      // The card-payment legs have no category either, but are transfers.
+      const transfers = await api().get('/api/transactions?flow_type=transfer')
+      expect(
+        transfers.body.items.every(
+          (t: { category_id: unknown }) => t.category_id === null,
+        ),
+      ).toBe(true)
+      expect(descriptions(res)).not.toContain('FAKE CARD PAYMENT')
+    })
+
+    it('combines with date range, account, and flow type', async () => {
+      const get = async (q: string) =>
+        descriptions(
+          await api().get(`/api/transactions?uncategorized=true&${q}`),
+        )
+      expect(await get('from=2026-06-12&to=2026-06-12')).toHaveLength(2)
+      expect(await get('from=2026-06-13')).toEqual([])
+      expect(await get(`account_id=${FAKE.account.card}`)).toHaveLength(2)
+      expect(await get(`account_id=${FAKE.account.checking}`)).toEqual([])
+      expect(await get('flow_type=expense')).toHaveLength(2)
+      expect(await get('flow_type=income')).toEqual([])
+      // Transfers are never "uncategorized", so this matches nothing.
+      expect(await get('flow_type=transfer')).toEqual([])
+      expect(
+        await get(
+          `account_id=${FAKE.account.card}&flow_type=expense&from=2026-06-01&to=2026-06-30`,
+        ),
+      ).toHaveLength(2)
+    })
+
+    it('walks pages with the cursor, in order, without repeats', async () => {
+      const ids: string[] = []
+      let url = '/api/transactions?uncategorized=true&limit=1'
+      let pages = 0
+      for (let i = 0; i < 5; i++) {
+        const res = await api().get(url)
+        expect(res.status).toBe(200)
+        ids.push(...res.body.items.map((t: { id: string }) => t.id))
+        pages++
+        if (!res.body.next_cursor) break
+        url = `/api/transactions?uncategorized=true&limit=1&cursor=${encodeURIComponent(res.body.next_cursor)}`
+      }
+      expect(pages).toBe(2)
+      expect(ids).toEqual([fakeId('txn', 14), fakeId('txn', 13)])
+    })
+
+    it('keeps the filter when combined with a cursor from a filtered page', async () => {
+      const first = await api().get(
+        '/api/transactions?uncategorized=true&limit=1',
+      )
+      const next = await api().get(
+        `/api/transactions?uncategorized=true&limit=5&cursor=${encodeURIComponent(first.body.next_cursor)}`,
+      )
+      expect(next.body.items.map((t: { id: string }) => t.id)).toEqual([
+        fakeId('txn', 13),
+      ])
+      expect(next.body.next_cursor).toBeNull()
+    })
+
+    it('cannot be combined with a specific category', async () => {
+      const res = await api().get(
+        `/api/transactions?uncategorized=true&category_id=${FAKE.category.food}`,
+      )
+      expect(res.status).toBe(400)
+      expect(res.body.error.code).toBe('invalid_request')
+      expect(res.body.error.fields.sort()).toEqual([
+        'category_id',
+        'uncategorized',
+      ])
+    })
+
+    it('accepts only "true", and reports only the name', async () => {
+      for (const value of ['false', '1', 'yes', 'TRUE', '']) {
+        const res = await api().get(`/api/transactions?uncategorized=${value}`)
+        expect(res.status, value).toBe(400)
+        expect(res.body.error.fields).toEqual(['uncategorized'])
+        expect(res.text).not.toMatch(/yes|TRUE/)
+      }
+      const repeated = await api().get(
+        '/api/transactions?uncategorized=true&uncategorized=true',
+      )
+      expect(repeated.status).toBe(400)
+    })
+  })
+
   it('validates every parameter and reports only names', async () => {
     const bad: [string, string][] = [
       ['limit=0', 'limit'],
@@ -433,6 +595,7 @@ describe('access control', () => {
     const server = api({ apiToken: TOKEN })
     for (const path of [
       '/api/accounts',
+      '/api/categories',
       '/api/net-worth',
       '/api/net-worth/history',
       '/api/summary/monthly',
@@ -485,6 +648,7 @@ describe('errors', () => {
     })
     for (const path of [
       '/api/accounts',
+      '/api/categories',
       '/api/net-worth',
       '/api/holdings',
       '/api/transactions',

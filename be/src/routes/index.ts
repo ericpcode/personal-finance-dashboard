@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { bearerAuth } from '../http/auth.js'
 import { notFoundHandler } from '../http/errors.js'
 import { accountsRouter } from './accounts.js'
+import { categoriesRouter } from './categories.js'
 import type { RouteContext } from './context.js'
 import { holdingsRouter } from './holdings.js'
 import { netWorthRouter } from './netWorth.js'
@@ -26,6 +27,7 @@ export function apiRouter(
     next()
   })
   router.use(accountsRouter(context))
+  router.use(categoriesRouter(context))
   router.use(netWorthRouter(context))
   router.use(summaryRouter(context))
   router.use(spendingRouter(context))
