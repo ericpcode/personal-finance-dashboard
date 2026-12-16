@@ -3,10 +3,12 @@
  * Run by the owner only:
  *
  *   npm run sync:plaid [-- --item "<institution name>"]
+ *                      [--only transactions|investments]
  *
  * Needs DATABASE_URL, TOKEN_ENCRYPTION_KEY, PLAID_CLIENT_ID, PLAID_SECRET,
  * and PLAID_ENV in the environment. Prints only institution names, counts,
- * and Plaid error codes. See src/plaid/sync.ts.
+ * and Plaid error codes. Accounts and balances always sync; --only picks
+ * which of transactions or investments (holdings and trades) to run. See src/plaid/sync.ts.
  */
 import {
   loadEnv,
@@ -15,23 +17,45 @@ import {
 } from '../src/config/env.js'
 import { createDb } from '../src/db/client.js'
 import { createPlaidClient } from '../src/plaid/client.js'
-import { PlaidSyncError, syncPlaid } from '../src/plaid/sync.js'
+import {
+  PlaidSyncError,
+  syncPlaid,
+  type SyncProduct,
+} from '../src/plaid/sync.js'
 import { decryptToken } from '../src/security/tokenCrypto.js'
 import { SafeError } from './plaidTokenLoader.js'
 
-const USAGE = 'Usage: sync:plaid [--item <institution name>]'
+const USAGE =
+  'Usage: sync:plaid [--item <institution name>] [--only transactions|investments]'
 
-function parseArgs(args: string[]): { item?: string } {
-  if (args.length === 0) return {}
-  const [flag, value, ...rest] = args
-  if (flag !== '--item' || !value || rest.length > 0) {
-    throw new SafeError(USAGE)
+interface Args {
+  item?: string
+  only?: SyncProduct
+}
+
+function parseArgs(args: string[]): Args {
+  const out: Args = {}
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i]
+    const value = args[i + 1]
+    if (!value || value.startsWith('--')) throw new SafeError(USAGE)
+    if (flag === '--item' && out.item === undefined) {
+      out.item = value
+    } else if (
+      flag === '--only' &&
+      out.only === undefined &&
+      (value === 'transactions' || value === 'investments')
+    ) {
+      out.only = value
+    } else {
+      throw new SafeError(USAGE)
+    }
   }
-  return { item: value }
+  return out
 }
 
 async function main(): Promise<number> {
-  const { item } = parseArgs(process.argv.slice(2))
+  const { item, only } = parseArgs(process.argv.slice(2))
 
   // Env errors name variables only, never values.
   const env = loadEnv()
@@ -46,6 +70,7 @@ async function main(): Promise<number> {
       db,
       decrypt: decryptToken,
       onlyInstitution: item,
+      only,
       log: (line) => console.log(line),
     })
     return summary.failed > 0 ? 1 : 0

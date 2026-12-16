@@ -314,6 +314,14 @@ export const holdings = pgTable(
     quantity: decimal8('quantity').notNull(),
     /** Total cost basis for the position, when the source provides it. */
     costBasis: money('cost_basis'),
+    /** Display name of the security, when the source provides it. */
+    securityName: text('security_name'),
+    /** Plaid's security type (equity, etf, cryptocurrency, cash, ...). */
+    securityType: text('security_type'),
+    /** Per-unit price as reported by the institution; can be fractional. */
+    price: decimal8('price'),
+    /** Total market value of the position as reported by the institution. */
+    marketValue: money('market_value'),
     asOf: date('as_of').notNull(),
     ...timestamps,
   },

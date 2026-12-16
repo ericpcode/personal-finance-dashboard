@@ -1,6 +1,8 @@
 /**
- * Plaid sync: accounts, daily balance snapshots, and transactions for every
- * active plaid_items row. Investments are a separate, later step.
+ * Plaid sync for every active plaid_items row: accounts, daily balance
+ * snapshots, transactions, and investments (holdings and trades, in
+ * investments.ts). Each product runs on its own, so one failing or being
+ * unavailable never stops the others or the other items.
  *
  * Inputs (plaid client, database, decrypt) are passed in so tests can supply
  * fakes. See docs/ARCHITECTURE.md ("Plaid sync").
@@ -19,6 +21,16 @@ import {
   transactions,
 } from '../db/schema.js'
 import type { PlaidSyncClient } from './client.js'
+import { localDate } from './dates.js'
+import {
+  ERROR_STATUS_CODES,
+  errorCode,
+  LocalSyncError,
+  MUTATION_CODE,
+  PlaidSyncError,
+  SKIP_PRODUCT_CODES,
+} from './errors.js'
+import { syncHoldings, syncTrades } from './investments.js'
 import {
   balanceAmount,
   lastFour,
@@ -36,71 +48,37 @@ export interface SyncOptions {
   onlyInstitution?: string
   /** Restrict to these Plaid item IDs (tests use this to stay isolated). */
   onlyPlaidItemIds?: string[]
-  /** Clock, for tests. Used for the balance snapshot date. */
+  /** Run one product only. Accounts and balances always run. */
+  only?: SyncProduct
+  /** Clock, for tests. Used for snapshot, holdings, and trade dates. */
   now?: () => Date
   /** Receives safe output lines only. */
   log: (line: string) => void
 }
+
+export type SyncProduct = 'transactions' | 'investments'
 
 export interface ItemCounts {
   accounts: number
   added: number
   modified: number
   removed: number
+  holdings: number
+  tradesAdded: number
+  tradesUpdated: number
 }
+
+// Re-exported for the CLI and tests.
+export { errorCode, PlaidSyncError }
 
 export interface SyncSummary extends ItemCounts {
   items: number
   failed: number
 }
 
-/** An error whose message holds no secrets, safe for the CLI to print. */
-export class PlaidSyncError extends Error {}
-
-/** Thrown for our own failures, so the reported code is a fixed string. */
-class LocalSyncError extends Error {
-  constructor(readonly code: string) {
-    super(code)
-  }
-}
-
-const MUTATION = 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION'
 const MAX_MUTATION_RESTARTS = 3
 const PAGE_SIZE = 500
 const BATCH_SIZE = 500
-
-/** Errors that mean the item is unusable until the owner intervenes. */
-const ERROR_STATUS_CODES = new Set([
-  'INVALID_ACCESS_TOKEN',
-  'ITEM_NOT_FOUND',
-  'ACCESS_NOT_GRANTED',
-  'NO_ACCOUNTS',
-  'USER_PERMISSION_REVOKED',
-])
-
-/**
- * Safe code for any thrown value. Reads only body.error_code (shape-checked),
- * never message, config, or response.
- */
-export function errorCode(error: unknown): string {
-  if (error instanceof LocalSyncError) return error.code
-  if (error && typeof error === 'object') {
-    const body = (error as { body?: unknown }).body
-    if (body && typeof body === 'object') {
-      const code = (body as { error_code?: unknown }).error_code
-      if (typeof code === 'string' && /^[A-Z_]{1,64}$/.test(code)) return code
-    }
-    if (typeof (error as { statusCode?: unknown }).statusCode === 'number') {
-      return 'UNKNOWN'
-    }
-  }
-  return 'LOCAL_ERROR'
-}
-
-function localDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
 
 function chunks<T>(items: T[], size: number): T[][] {
   const out: T[][] = []
@@ -276,7 +254,10 @@ async function fetchChanges(
         if (!page.has_more) return out
       }
     } catch (error) {
-      if (errorCode(error) === MUTATION && attempt < MAX_MUTATION_RESTARTS) {
+      if (
+        errorCode(error) === MUTATION_CODE &&
+        attempt < MAX_MUTATION_RESTARTS
+      ) {
         continue
       }
       throw error
@@ -365,14 +346,27 @@ async function applyChanges(
   })
 }
 
+interface ItemResult {
+  counts: ItemCounts
+  /** Output fragments, joined into one line. Counts and codes only. */
+  parts: string[]
+  /** Codes of products that failed (skips are not failures). */
+  failures: string[]
+}
+
+const INVESTMENT_PLAID_TYPES = new Set(['investment', 'brokerage'])
+
 async function syncItem(
   options: SyncOptions,
   item: ItemRow,
   today: string,
-): Promise<ItemCounts> {
-  const { plaid, db, decrypt } = options
+  now: Date,
+): Promise<ItemResult> {
+  const { plaid, db, decrypt, only } = options
   const accessToken = decrypt(item.accessTokenEncrypted, item.plaidItemId)
 
+  // Accounts and balances always run: they're how we learn the item's
+  // products and account IDs. A failure here fails the whole item.
   const response = await plaid.accounts.get({ access_token: accessToken })
   const accountIds = await syncAccounts(db, item, response.accounts, today)
   const counts: ItemCounts = {
@@ -380,20 +374,84 @@ async function syncItem(
     added: 0,
     modified: 0,
     removed: 0,
+    holdings: 0,
+    tradesAdded: 0,
+    tradesUpdated: 0,
+  }
+  const parts = [`${counts.accounts} accounts upserted`]
+  const failures: string[] = []
+
+  /** Run one product; its failure or skip never stops the next product. */
+  async function product(
+    label: string,
+    run: () => Promise<string>,
+  ): Promise<void> {
+    try {
+      parts.push(await run())
+    } catch (error) {
+      const code = errorCode(error)
+      if (SKIP_PRODUCT_CODES.has(code)) {
+        parts.push(`${label} skipped (${code})`)
+      } else {
+        parts.push(`${label} failed (${code})`)
+        failures.push(code)
+      }
+    }
   }
 
   const products = [
     ...(response.item.products ?? []),
     ...(response.item.billed_products ?? []),
   ] as string[]
-  if (!products.includes('transactions')) return counts
 
-  const fetched = await fetchChanges(plaid, accessToken, item.syncCursor)
-  await applyChanges(db, item, accountIds, fetched)
-  counts.added = fetched.added.length
-  counts.modified = fetched.modified.length
-  counts.removed = fetched.removed.length
-  return counts
+  if (only !== 'investments' && products.includes('transactions')) {
+    await product('transactions', async () => {
+      const fetched = await fetchChanges(plaid, accessToken, item.syncCursor)
+      await applyChanges(db, item, accountIds, fetched)
+      counts.added = fetched.added.length
+      counts.modified = fetched.modified.length
+      counts.removed = fetched.removed.length
+      return `transactions ${counts.added} added / ${counts.modified} modified / ${counts.removed} removed`
+    })
+  }
+
+  const investmentAccountIds = new Map<string, string>()
+  for (const a of response.accounts) {
+    const id = accountIds.get(a.account_id)
+    if (id && INVESTMENT_PLAID_TYPES.has(a.type)) {
+      investmentAccountIds.set(a.account_id, id)
+    }
+  }
+  if (
+    only !== 'transactions' &&
+    products.includes('investments') &&
+    investmentAccountIds.size > 0
+  ) {
+    await product('holdings', async () => {
+      counts.holdings = await syncHoldings({
+        plaid,
+        db,
+        accessToken,
+        accountIds: investmentAccountIds,
+        today,
+      })
+      return `holdings ${counts.holdings} upserted`
+    })
+    await product('trades', async () => {
+      const t = await syncTrades({
+        plaid,
+        db,
+        accessToken,
+        accountIds: investmentAccountIds,
+        now,
+      })
+      counts.tradesAdded = t.added
+      counts.tradesUpdated = t.updated
+      return `trades ${t.added} added / ${t.updated} updated`
+    })
+  }
+
+  return { counts, parts, failures }
 }
 
 async function setStatus(
@@ -408,10 +466,24 @@ async function setStatus(
   }
 }
 
+/** Mark the item if a failure says it needs the owner's attention. */
+async function applyFailureStatus(
+  db: Database,
+  itemId: string,
+  codes: string[],
+): Promise<void> {
+  if (codes.includes('ITEM_LOGIN_REQUIRED')) {
+    await setStatus(db, itemId, 'login_required')
+  } else if (codes.some((c) => ERROR_STATUS_CODES.has(c))) {
+    await setStatus(db, itemId, 'error')
+  }
+}
+
 /** Sync every active item. One item failing never stops the others. */
 export async function syncPlaid(options: SyncOptions): Promise<SyncSummary> {
-  const { db, log } = options
-  const today = localDate((options.now ?? (() => new Date()))())
+  const { db, log, only } = options
+  const now = (options.now ?? (() => new Date()))()
+  const today = localDate(now)
   const items = await loadItems(
     db,
     options.onlyInstitution,
@@ -425,35 +497,45 @@ export async function syncPlaid(options: SyncOptions): Promise<SyncSummary> {
     added: 0,
     modified: 0,
     removed: 0,
+    holdings: 0,
+    tradesAdded: 0,
+    tradesUpdated: 0,
   }
 
   for (const item of items) {
     try {
-      const c = await syncItem(options, item, today)
-      total.accounts += c.accounts
-      total.added += c.added
-      total.modified += c.modified
-      total.removed += c.removed
-      log(
-        `${item.institutionName}: ${c.accounts} accounts upserted, ` +
-          `transactions ${c.added} added / ${c.modified} modified / ${c.removed} removed`,
-      )
+      const r = await syncItem(options, item, today, now)
+      for (const k of Object.keys(r.counts) as (keyof ItemCounts)[]) {
+        total[k] += r.counts[k]
+      }
+      if (r.failures.length > 0) {
+        total.failed++
+        await applyFailureStatus(db, item.id, r.failures)
+      }
+      log(`${item.institutionName}: ${r.parts.join(', ')}`)
     } catch (error) {
       total.failed++
       const code = errorCode(error)
-      if (code === 'ITEM_LOGIN_REQUIRED') {
-        await setStatus(db, item.id, 'login_required')
-      } else if (ERROR_STATUS_CODES.has(code)) {
-        await setStatus(db, item.id, 'error')
-      }
+      await applyFailureStatus(db, item.id, [code])
       log(`${item.institutionName}: failed (${code})`)
     }
   }
 
+  const sections = [`${total.accounts} accounts upserted`]
+  if (only !== 'investments') {
+    sections.push(
+      `transactions ${total.added} added / ${total.modified} modified / ${total.removed} removed`,
+    )
+  }
+  if (only !== 'transactions') {
+    sections.push(
+      `holdings ${total.holdings} upserted`,
+      `trades ${total.tradesAdded} added / ${total.tradesUpdated} updated`,
+    )
+  }
   log(
     `Total: ${total.items - total.failed}/${total.items} institutions synced, ` +
-      `${total.accounts} accounts upserted, transactions ${total.added} added / ` +
-      `${total.modified} modified / ${total.removed} removed` +
+      sections.join(', ') +
       (total.failed > 0 ? `, ${total.failed} failed` : ''),
   )
   return total

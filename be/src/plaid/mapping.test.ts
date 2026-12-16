@@ -4,8 +4,11 @@ import {
   centsToMoneyString,
   lastFour,
   mapAccountType,
+  mapHoldings,
+  mapTradeType,
   mapTransaction,
   plaidNumberToCents,
+  plaidNumberToDecimal8,
   transactionAmount,
 } from './mapping.js'
 
@@ -122,5 +125,83 @@ describe('mapTransaction', () => {
     expect(
       mapTransaction({ ...base, personal_finance_category: null } as never),
     ).toMatchObject({ flowType: 'expense', plaidCategory: null })
+  })
+})
+
+describe('mapTradeType', () => {
+  it.each([
+    ['buy', 'buy', 'buy'],
+    ['buy', 'buy to cover', 'buy'],
+    ['sell', 'sell', 'sell'],
+    ['sell', 'sell short', 'sell'],
+    ['buy', 'dividend reinvestment', 'reinvest'],
+    ['buy', 'interest reinvestment', 'reinvest'],
+    ['buy', 'long-term capital gain reinvestment', 'reinvest'],
+    ['cash', 'dividend', 'dividend'],
+    ['cash', 'qualified dividend', 'dividend'],
+    ['cash', 'non-qualified dividend', 'dividend'],
+    ['cash', 'short-term capital gain', 'dividend'],
+    ['cash', 'interest', 'interest'],
+    ['cash', 'interest receivable', 'interest'],
+    ['fee', 'account fee', 'fee'],
+    ['fee', 'management fee', 'fee'],
+    ['fee', 'tax withheld', 'fee'],
+    ['cash', 'deposit', 'transfer'],
+    ['cash', 'withdrawal', 'transfer'],
+    ['cash', 'contribution', 'transfer'],
+    ['cash', 'distribution', 'transfer'],
+    ['transfer', 'transfer', 'transfer'],
+    ['transfer', 'send', 'transfer'],
+    ['transfer', 'split', 'other'],
+    ['transfer', 'merger', 'other'],
+    ['transfer', 'spin off', 'other'],
+    ['transfer', 'exercise', 'other'],
+    ['cancel', 'buy', 'other'],
+    ['cash', 'pending credit', 'other'],
+    ['cash', 'return of principal', 'other'],
+    [null, null, 'other'],
+    ['unheard-of', 'whatever', 'other'],
+  ])('%s / %s -> %s', (type, subtype, expected) => {
+    expect(mapTradeType(type, subtype)).toBe(expected)
+  })
+})
+
+describe('plaidNumberToDecimal8 and mapHoldings', () => {
+  it('formats exactly 8 decimals and never -0', () => {
+    expect(plaidNumberToDecimal8(10.5)).toBe('10.50000000')
+    expect(plaidNumberToDecimal8(0.12345678)).toBe('0.12345678')
+    expect(plaidNumberToDecimal8(-2)).toBe('-2.00000000')
+    expect(plaidNumberToDecimal8(-1e-12)).toBe('0.00000000')
+    expect(() => plaidNumberToDecimal8(Number.NaN)).toThrow()
+  })
+
+  it('falls back to ID: symbols and keeps them unique', () => {
+    const sec = (id: string, ticker: string | null) =>
+      ({
+        security_id: id,
+        ticker_symbol: ticker,
+        name: null,
+        type: null,
+      }) as never
+    const hold = (id: string, q: number | null) =>
+      ({
+        account_id: 'acct',
+        security_id: id,
+        quantity: q,
+        cost_basis: null,
+        institution_price: null,
+        institution_value: null,
+      }) as never
+    const out = mapHoldings(
+      [hold('s2', 1), hold('s1', 2), hold('s3', 3), hold('s4', null)],
+      [sec('s1', 'ABC'), sec('s2', 'ABC'), sec('s3', null), sec('s4', 'ZZZ')],
+    )
+    // Sorted by security_id: s1 keeps the ticker, s2 collides and falls back.
+    expect(out.map((h) => h.symbol)).toEqual(['ABC', 'ID:s2', 'ID:s3'])
+    expect(out[0]).toMatchObject({
+      costBasis: null,
+      price: null,
+      marketValue: null,
+    })
   })
 })

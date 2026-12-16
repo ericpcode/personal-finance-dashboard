@@ -13,8 +13,10 @@ import {
   accounts,
   balanceSnapshots,
   categories,
+  holdings,
   institutions,
   plaidItems,
+  trades,
   transactions,
 } from '../src/db/schema.js'
 import type { PlaidSyncClient } from '../src/plaid/client.js'
@@ -31,6 +33,7 @@ const instPrefix = `Acme Fake Bank ${runId}`
 const itemPrefix = `fake-item-${runId}`
 const acctPrefix = `fake-acct-${runId}`
 const txPrefix = `fake-tx-${runId}`
+const itxPrefix = `fake-itx-${runId}`
 const catName = `Fake Category ${runId}`
 const RAW_MESSAGE = `raw-error-message-${runId}`
 const MERCHANT = `Fake Merchant ${runId}`
@@ -69,6 +72,49 @@ interface FakeItem {
   accountsError?: unknown
   /** Called per /transactions/sync request; may throw. */
   sync?: (cursor: string | undefined, call: number) => FakePage
+  /** /investments/holdings/get result, or an error to throw. */
+  holdings?: FakeHoldingsResult | Error
+  /** /investments/transactions/get handler; may throw. */
+  trades?: (req: TradeRequest) => FakeTrade_[]
+}
+
+interface FakeSecurity {
+  id: string
+  ticker: string | null
+  name: string
+  type: string
+}
+interface FakeHolding {
+  account: string
+  security: string
+  quantity: number | null
+  price: number | null
+  value: number | null
+  cost: number | null
+}
+interface FakeHoldingsResult {
+  accounts: string[]
+  holdings: FakeHolding[]
+  securities: FakeSecurity[]
+}
+interface FakeTrade_ {
+  id: string
+  account: string
+  security: string | null
+  type: string
+  subtype: string
+  amount: number | null
+  quantity?: number | null
+  price?: number | null
+  fees?: number | null
+  date?: string
+}
+interface TradeRequest {
+  start: string
+  end: string
+  accountIds: string[]
+  offset: number
+  count: number
 }
 
 /** Mimics the SDK's errors: a body with error_code, and a secret message. */
@@ -97,16 +143,49 @@ function toTx(t: FakeTx) {
   }
 }
 
+const secPrefix = `fake-sec-${runId}`
+const SEC_NAME = `Fake Security Name ${runId}`
+const TICKER = `FAKETKR${runId.toUpperCase()}`
+
+function toSecurity(x: FakeSecurity) {
+  return {
+    security_id: `${secPrefix}-${x.id}`,
+    ticker_symbol: x.ticker,
+    name: x.name,
+    type: x.type,
+  }
+}
+
+function toInvTx(t: FakeTrade_) {
+  return {
+    investment_transaction_id: `${itxPrefix}-${t.id}`,
+    account_id: `${acctPrefix}-${t.account}`,
+    security_id: t.security === null ? null : `${secPrefix}-${t.security}`,
+    date: t.date ?? '2026-06-01',
+    name: 'FAKE INVESTMENT ROW',
+    quantity: t.quantity ?? null,
+    amount: t.amount,
+    price: t.price ?? null,
+    fees: t.fees ?? null,
+    type: t.type,
+    subtype: t.subtype,
+  }
+}
+
 /** Fake Plaid client keyed by the decrypted fake access token. */
 function fakePlaid(items: Record<string, FakeItem>) {
   const syncCalls: { token: string; cursor: string | undefined }[] = []
+  const holdingsCalls: string[] = []
+  const tradeCalls: TradeRequest[] = []
+  /** The fake server never returns more than this many rows per call. */
+  const serverMax = 2
   const counters: Record<string, number> = {}
   const itemFor = (token: string) => {
     const item = items[token]
     if (!item) throw new Error('unexpected token in fake')
     return item
   }
-  const client = {
+  const client: Record<string, unknown> & { investments?: never } = {
     accounts: {
       get: async ({ access_token }: { access_token: string }) => {
         const item = itemFor(access_token)
@@ -146,7 +225,64 @@ function fakePlaid(items: Record<string, FakeItem>) {
       },
     },
   }
-  return { client: client as unknown as PlaidSyncClient, syncCalls }
+  const investments = {
+    getHoldings: async ({ access_token }: { access_token: string }) => {
+      holdingsCalls.push(access_token)
+      const item = itemFor(access_token)
+      const h = item.holdings
+      if (h instanceof Error) throw h
+      const r = h ?? { accounts: [], holdings: [], securities: [] }
+      return {
+        accounts: r.accounts.map((a) => ({ account_id: `${acctPrefix}-${a}` })),
+        holdings: r.holdings.map((x) => ({
+          account_id: `${acctPrefix}-${x.account}`,
+          security_id: `${secPrefix}-${x.security}`,
+          quantity: x.quantity,
+          institution_price: x.price,
+          institution_value: x.value,
+          cost_basis: x.cost,
+        })),
+        securities: r.securities.map(toSecurity),
+      }
+    },
+    getTransactions: async (req: {
+      access_token: string
+      start_date: string
+      end_date: string
+      options: { account_ids: string[]; count: number; offset: number }
+    }) => {
+      const item = itemFor(req.access_token)
+      const call: TradeRequest = {
+        start: req.start_date,
+        end: req.end_date,
+        accountIds: req.options.account_ids.map((a) =>
+          a.slice(`${acctPrefix}-`.length),
+        ),
+        offset: req.options.offset,
+        count: req.options.count,
+      }
+      tradeCalls.push(call)
+      const all = item.trades?.(call) ?? []
+      const slice = all.slice(call.offset, call.offset + serverMax)
+      return {
+        response: {
+          investment_transactions: slice.map(toInvTx),
+          securities: (item.holdings instanceof Error
+            ? []
+            : (item.holdings?.securities ?? [])
+          ).map(toSecurity),
+          total_investment_transactions: all.length,
+        },
+      }
+    },
+  }
+  client.investments = investments as never
+  return {
+    client: client as unknown as PlaidSyncClient,
+    syncCalls,
+    holdingsCalls,
+    tradeCalls,
+  }
 }
 
 async function makeItem(n: string, source: 'plaid' | 'manual' = 'plaid') {
@@ -166,13 +302,21 @@ async function makeItem(n: string, source: 'plaid' | 'manual' = 'plaid') {
   return inst.id
 }
 
-function run(plaid: PlaidSyncClient, extra: { onlyInstitution?: string } = {}) {
+function run(
+  plaid: PlaidSyncClient,
+  extra: {
+    onlyInstitution?: string
+    only?: 'transactions' | 'investments'
+  } = {},
+) {
   return syncPlaid({
     plaid,
     db,
     decrypt: fakeCrypto.decryptToken,
     // Other test files share this database: only touch this run's items.
-    onlyPlaidItemIds: ['1', '2', '3', '4'].map((n) => `${itemPrefix}-${n}`),
+    onlyPlaidItemIds: ['1', '2', '3', '4', '5', '6'].map(
+      (n) => `${itemPrefix}-${n}`,
+    ),
     now: () => TODAY,
     log: (line) => output.push(line),
     ...extra,
@@ -229,6 +373,8 @@ async function cleanup() {
       await db
         .delete(transactions)
         .where(inArray(transactions.accountId, acctIds))
+      await db.delete(holdings).where(inArray(holdings.accountId, acctIds))
+      await db.delete(trades).where(inArray(trades.accountId, acctIds))
       await db
         .delete(balanceSnapshots)
         .where(inArray(balanceSnapshots.accountId, acctIds))
@@ -263,11 +409,17 @@ afterEach(() => {
     RAW_MESSAGE,
     'FAKE PAYEE',
     'v1:',
+    secPrefix,
+    itxPrefix,
+    SEC_NAME,
+    TICKER,
+    'FAKE INVESTMENT ROW',
+    'ID:',
   ]) {
     expect(text).not.toContain(secret)
   }
   // No money amounts of any kind (digits with a decimal part).
-  expect(text).not.toMatch(/\d+\.\d{2}/)
+  expect(text).not.toMatch(/\d\.\d/)
 })
 
 afterAll(async () => {
@@ -317,6 +469,9 @@ describe('syncPlaid', () => {
       added: 3,
       modified: 0,
       removed: 0,
+      holdings: 0,
+      tradesAdded: 0,
+      tradesUpdated: 0,
     })
 
     const accts = await db
@@ -639,8 +794,610 @@ describe('syncPlaid', () => {
     expect(output).toEqual([
       `${instPrefix} 1: 2 accounts upserted, transactions 1 added / 0 modified / 0 removed`,
       `${instPrefix} 2: failed (INTERNAL_SERVER_ERROR)`,
-      'Total: 1/2 institutions synced, 2 accounts upserted, transactions 1 added / 0 modified / 0 removed, 1 failed',
+      'Total: 1/2 institutions synced, 2 accounts upserted, transactions 1 added / 0 modified / 0 removed, holdings 0 upserted, trades 0 added / 0 updated, 1 failed',
     ])
     // The afterEach hook also checks for tokens, ids, amounts and messages.
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Investments
+// ---------------------------------------------------------------------------
+
+const invAccount = (id: string, current = 5000): FakeAccount => ({
+  id,
+  type: 'investment',
+  subtype: 'brokerage',
+  mask: '0002',
+  current,
+})
+
+const sec = (
+  id: string,
+  ticker: string | null,
+  type = 'equity',
+): FakeSecurity => ({ id, ticker, name: SEC_NAME, type })
+
+const holding = (
+  account: string,
+  security: string,
+  quantity: number | null,
+  extra: Partial<FakeHolding> = {},
+): FakeHolding => ({
+  account,
+  security,
+  quantity,
+  price: 10.5,
+  value: quantity === null ? null : quantity * 10.5,
+  cost: 90,
+  ...extra,
+})
+
+const holdingRows = async (suffix: string) =>
+  db
+    .select()
+    .from(holdings)
+    .where(eq(holdings.accountId, await accountIdFor(suffix)))
+
+async function accountIdFor(suffix: string): Promise<string> {
+  const [row] = await db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(eq(accounts.plaidAccountId, `${acctPrefix}-${suffix}`))
+  if (!row) throw new Error('account not found')
+  return row.id
+}
+
+const tradeRows = async (suffix: string) =>
+  db
+    .select()
+    .from(trades)
+    .where(eq(trades.accountId, await accountIdFor(suffix)))
+
+describe('syncPlaid investments: holdings', () => {
+  it('replaces today, drops closed positions, keeps earlier days', async () => {
+    await makeItem('1')
+    const state: FakeHoldingsResult = {
+      accounts: ['inv'],
+      securities: [sec('a', TICKER), sec('b', `${TICKER}B`)],
+      holdings: [
+        holding('inv', 'a', 10.5, { cost: 100.25, price: 1.23456789 }),
+        holding('inv', 'b', 3),
+      ],
+    }
+    const item: FakeItem = {
+      accounts: [invAccount('inv')],
+      products: ['investments'],
+      holdings: state,
+    }
+    const { client } = fakePlaid({ [tokenFor('1')]: item })
+
+    const first = await run(client, { only: 'investments' })
+    expect(first).toMatchObject({ holdings: 2, failed: 0 })
+
+    // An earlier day's snapshot must survive.
+    const invId = await accountIdFor('inv')
+    await db.insert(holdings).values({
+      accountId: invId,
+      symbol: 'OLDDAY',
+      quantity: '1',
+      asOf: '2026-06-14',
+    })
+
+    let rows = await holdingRows('inv')
+    const a = rows.find((r) => r.symbol === TICKER)
+    expect(a).toMatchObject({
+      asOf: '2026-06-15',
+      quantity: '10.50000000',
+      price: '1.23456789',
+      costBasis: '100.25',
+      marketValue: '110.25',
+      securityName: SEC_NAME,
+      securityType: 'equity',
+    })
+
+    // Position b closes and a changes; a second run the same day replaces.
+    state.holdings = [holding('inv', 'a', 12, { cost: null })]
+    const second = await run(client, { only: 'investments' })
+    expect(second.holdings).toBe(1)
+    rows = await holdingRows('inv')
+    const today = rows.filter((r) => r.asOf === '2026-06-15')
+    expect(today.map((r) => r.symbol)).toEqual([TICKER])
+    expect(today[0]).toMatchObject({ quantity: '12.00000000', costBasis: null })
+    expect(rows.filter((r) => r.asOf === '2026-06-14')).toHaveLength(1)
+  })
+
+  it('keys tickerless securities by ID and keeps symbols unique', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          securities: [
+            sec('none', null, 'cash'),
+            sec('blank', '  ', 'cash'),
+            sec('btc', 'BTC', 'cryptocurrency'),
+            // Two securities sharing a ticker in one account.
+            sec('dup1', 'DUPE'),
+            sec('dup2', 'DUPE'),
+          ],
+          holdings: [
+            holding('inv', 'none', 100),
+            holding('inv', 'blank', 5),
+            holding('inv', 'btc', 0.25),
+            holding('inv', 'dup2', 2),
+            holding('inv', 'dup1', 1),
+            // No quantity: can't be stored, so it is left out.
+            holding('inv', 'btc', null),
+          ],
+        },
+      },
+    })
+    await run(client, { only: 'investments' })
+    const symbols = (await holdingRows('inv')).map((r) => r.symbol).sort()
+    expect(symbols).toEqual(
+      [
+        `ID:${secPrefix}-none`,
+        `ID:${secPrefix}-blank`,
+        'BTC',
+        'DUPE',
+        `ID:${secPrefix}-dup2`,
+      ].sort(),
+    )
+    const crypto_ = (await holdingRows('inv')).find((r) => r.symbol === 'BTC')
+    expect(crypto_).toMatchObject({
+      quantity: '0.25000000',
+      securityType: 'cryptocurrency',
+    })
+  })
+
+  it('handles an empty holdings response', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: { accounts: ['inv'], holdings: [], securities: [] },
+      },
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary).toMatchObject({ holdings: 0, failed: 0 })
+    expect(await holdingRows('inv')).toHaveLength(0)
+    expect(output[0]).toContain('holdings 0 upserted')
+  })
+})
+
+describe('syncPlaid investments: trades', () => {
+  const tradeFixtures: FakeTrade_[] = [
+    {
+      id: 'buy',
+      account: 'inv',
+      security: 'a',
+      type: 'buy',
+      subtype: 'buy',
+      amount: 1005.5,
+      quantity: 10,
+      price: 100,
+      fees: 5.5,
+    },
+    {
+      id: 'sell',
+      account: 'inv',
+      security: 'a',
+      type: 'sell',
+      subtype: 'sell',
+      amount: -2000,
+      quantity: -5,
+      price: 400,
+      fees: 0,
+    },
+    {
+      id: 'div',
+      account: 'inv',
+      security: 'a',
+      type: 'cash',
+      subtype: 'dividend',
+      amount: -12.34,
+    },
+    {
+      id: 'reinv',
+      account: 'inv',
+      security: 'a',
+      type: 'buy',
+      subtype: 'dividend reinvestment',
+      amount: 12.34,
+      quantity: 0.1,
+      price: 123.4,
+    },
+    {
+      id: 'int',
+      account: 'inv',
+      security: null,
+      type: 'cash',
+      subtype: 'interest',
+      amount: -0.5,
+    },
+    {
+      id: 'fee',
+      account: 'inv',
+      security: null,
+      type: 'fee',
+      subtype: 'account fee',
+      amount: 3,
+      fees: -3,
+    },
+    {
+      id: 'dep',
+      account: 'inv',
+      security: null,
+      type: 'cash',
+      subtype: 'deposit',
+      amount: -500,
+    },
+    {
+      id: 'split',
+      account: 'inv',
+      security: 'a',
+      type: 'transfer',
+      subtype: 'split',
+      amount: 0,
+      quantity: 10,
+    },
+    {
+      id: 'noamt',
+      account: 'inv',
+      security: 'a',
+      type: 'buy',
+      subtype: 'buy',
+      amount: null,
+    },
+  ]
+
+  it('maps type and sign, and skips rows with no amount', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          holdings: [],
+          securities: [sec('a', TICKER)],
+        },
+        trades: () => tradeFixtures,
+      },
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary).toMatchObject({
+      tradesAdded: 8,
+      tradesUpdated: 0,
+      failed: 0,
+    })
+
+    const rows = await tradeRows('inv')
+    const byId = (id: string) =>
+      rows.find((r) => r.externalId === `${itxPrefix}-${id}`)
+    expect(byId('buy')).toMatchObject({
+      type: 'buy',
+      amount: '-1005.50',
+      fees: '5.50',
+      quantity: '10.00000000',
+      price: '100.00000000',
+      symbol: TICKER,
+      source: 'plaid',
+      dedupeKey: null,
+      date: '2026-06-01',
+    })
+    expect(byId('sell')).toMatchObject({
+      type: 'sell',
+      amount: '2000.00',
+      fees: '0.00',
+      quantity: '-5.00000000',
+    })
+    expect(byId('div')).toMatchObject({
+      type: 'dividend',
+      amount: '12.34',
+      quantity: null,
+    })
+    expect(byId('reinv')).toMatchObject({ type: 'reinvest', amount: '-12.34' })
+    expect(byId('int')).toMatchObject({
+      type: 'interest',
+      amount: '0.50',
+      symbol: null,
+    })
+    // Fees are never negative, whatever sign the source uses.
+    expect(byId('fee')).toMatchObject({
+      type: 'fee',
+      amount: '-3.00',
+      fees: '3.00',
+    })
+    expect(byId('dep')).toMatchObject({ type: 'transfer', amount: '500.00' })
+    expect(byId('split')).toMatchObject({ type: 'other', amount: '0.00' })
+    expect(byId('noamt')).toBeUndefined()
+  })
+
+  it('backfills 365 days for new accounts and 30 days for the rest', async () => {
+    await makeItem('1')
+    const { client, tradeCalls } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv1'), invAccount('inv2')],
+        products: ['investments'],
+        holdings: { accounts: [], holdings: [], securities: [] },
+        // Only inv1 has any trades.
+        trades: (req) =>
+          req.accountIds.includes('inv1')
+            ? [
+                {
+                  id: 'one',
+                  account: 'inv1',
+                  security: null,
+                  type: 'cash',
+                  subtype: 'interest',
+                  amount: -1,
+                },
+              ]
+            : [],
+      },
+    })
+
+    await run(client, { only: 'investments' })
+    // Neither account had trades: one backfill call for both.
+    expect(tradeCalls).toHaveLength(1)
+    expect(tradeCalls[0]).toMatchObject({
+      start: '2025-06-15',
+      end: '2026-06-15',
+      offset: 0,
+    })
+    expect(tradeCalls[0]?.accountIds.sort()).toEqual(['inv1', 'inv2'])
+
+    tradeCalls.length = 0
+    await run(client, { only: 'investments' })
+    // inv1 now has trades (30-day overlap); inv2 still has none (backfill).
+    expect(tradeCalls).toHaveLength(2)
+    const backfill = tradeCalls.find((c) => c.start === '2025-06-15')
+    const overlap = tradeCalls.find((c) => c.start === '2026-05-16')
+    expect(backfill?.accountIds).toEqual(['inv2'])
+    expect(overlap?.accountIds).toEqual(['inv1'])
+    expect(overlap?.end).toBe('2026-06-15')
+  })
+
+  it('pages with count and offset until the total is reached', async () => {
+    await makeItem('1')
+    const many: FakeTrade_[] = ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+      id,
+      account: 'inv',
+      security: null,
+      type: 'cash',
+      subtype: 'interest',
+      amount: -1,
+    }))
+    const { client, tradeCalls } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: { accounts: [], holdings: [], securities: [] },
+        trades: () => many,
+      },
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary.tradesAdded).toBe(5)
+    // The fake server returns 2 rows per call, so the offset follows rows seen.
+    expect(tradeCalls.map((c) => c.offset)).toEqual([0, 2, 4])
+    expect(tradeCalls.every((c) => c.count === 500)).toBe(true)
+    expect(await tradeRows('inv')).toHaveLength(5)
+  })
+
+  it('is idempotent and only counts real changes as updates', async () => {
+    await makeItem('1')
+    const rowsNow: FakeTrade_[] = [
+      {
+        id: 'x',
+        account: 'inv',
+        security: null,
+        type: 'cash',
+        subtype: 'interest',
+        amount: -1,
+      },
+      {
+        id: 'y',
+        account: 'inv',
+        security: null,
+        type: 'fee',
+        subtype: 'account fee',
+        amount: 2,
+      },
+    ]
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: { accounts: ['inv'], holdings: [], securities: [] },
+        trades: () => rowsNow,
+      },
+    })
+    await run(client, { only: 'investments' })
+    const before = await tradeRows('inv')
+
+    const again = await run(client, { only: 'investments' })
+    expect(again).toMatchObject({ tradesAdded: 0, tradesUpdated: 0 })
+    expect(await tradeRows('inv')).toEqual(before)
+
+    // The institution corrects one row; only it counts as updated.
+    rowsNow[1] = { ...rowsNow[1]!, amount: 2.5 }
+    const third = await run(client, { only: 'investments' })
+    expect(third).toMatchObject({ tradesAdded: 0, tradesUpdated: 1 })
+    const after = await tradeRows('inv')
+    expect(after).toHaveLength(2)
+    expect(after.find((r) => r.externalId === `${itxPrefix}-y`)?.amount).toBe(
+      '-2.50',
+    )
+  })
+})
+
+describe('syncPlaid investments: errors and flags', () => {
+  const inv = (extra: Partial<FakeItem> = {}): FakeItem => ({
+    accounts: [invAccount('inv')],
+    products: ['investments'],
+    holdings: {
+      accounts: ['inv'],
+      securities: [sec('a', TICKER)],
+      holdings: [holding('inv', 'a', 1)],
+    },
+    trades: () => [
+      {
+        id: 't',
+        account: 'inv',
+        security: 'a',
+        type: 'buy',
+        subtype: 'buy',
+        amount: 10,
+        quantity: 1,
+      },
+    ],
+    ...extra,
+  })
+
+  it('skips unavailable products and keeps going', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    await makeItem('3')
+    await makeItem('4')
+    await makeItem('5')
+    const makeAccounts = (n: string) => [invAccount(`inv${n}`)]
+    const only = (n: string): FakeItem => ({
+      accounts: makeAccounts(n),
+      products: ['investments'],
+      holdings: { accounts: [`inv${n}`], holdings: [], securities: [] },
+      trades: () => [],
+    })
+    const { client, tradeCalls } = fakePlaid({
+      // 1: healthy.
+      [tokenFor('1')]: {
+        ...only('1'),
+        trades: () => [
+          {
+            id: 'one',
+            account: 'inv1',
+            security: null,
+            type: 'cash',
+            subtype: 'interest',
+            amount: -1,
+          },
+        ],
+      },
+      // 2: holdings not supported, trades still run.
+      [tokenFor('2')]: {
+        ...only('2'),
+        holdings: new FakePlaidError('PRODUCTS_NOT_SUPPORTED'),
+      },
+      // 3: trades not ready yet.
+      [tokenFor('3')]: {
+        ...only('3'),
+        trades: () => {
+          throw new FakePlaidError('PRODUCT_NOT_READY')
+        },
+      },
+      // 4: holdings fail with a real error, trades still run.
+      [tokenFor('4')]: {
+        ...only('4'),
+        holdings: new FakePlaidError('RATE_LIMIT_EXCEEDED'),
+      },
+      // 5: login required while reading holdings.
+      [tokenFor('5')]: {
+        ...only('5'),
+        holdings: new FakePlaidError('ITEM_LOGIN_REQUIRED'),
+      },
+    })
+
+    const summary = await run(client, { only: 'investments' })
+    expect(summary).toMatchObject({ items: 5, failed: 2, tradesAdded: 1 })
+
+    const lines = output.join('\n')
+    expect(lines).toContain(
+      `${instPrefix} 1: 1 accounts upserted, holdings 0 upserted, trades 1 added / 0 updated`,
+    )
+    expect(lines).toContain(
+      `${instPrefix} 2: 1 accounts upserted, holdings skipped (PRODUCTS_NOT_SUPPORTED), trades 0 added / 0 updated`,
+    )
+    expect(lines).toContain(
+      `${instPrefix} 3: 1 accounts upserted, holdings 0 upserted, trades skipped (PRODUCT_NOT_READY)`,
+    )
+    expect(lines).toContain(
+      `${instPrefix} 4: 1 accounts upserted, holdings failed (RATE_LIMIT_EXCEEDED), trades 0 added / 0 updated`,
+    )
+    expect(lines).toContain(
+      `${instPrefix} 5: 1 accounts upserted, holdings failed (ITEM_LOGIN_REQUIRED)`,
+    )
+
+    expect((await itemRow('3'))?.status).toBe('active')
+    expect((await itemRow('4'))?.status).toBe('active')
+    expect((await itemRow('5'))?.status).toBe('login_required')
+    // Item 5 kept going to trades after the holdings failure.
+    expect(tradeCalls.length).toBeGreaterThanOrEqual(5)
+  })
+
+  it('treats NO_INVESTMENT_ACCOUNTS as a skip, not a failure', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: inv({
+        holdings: new FakePlaidError('NO_INVESTMENT_ACCOUNTS'),
+        trades: () => {
+          throw new FakePlaidError('NO_INVESTMENT_ACCOUNTS')
+        },
+      }),
+    })
+    const summary = await run(client, { only: 'investments' })
+    expect(summary.failed).toBe(0)
+    expect(output[0]).toContain('holdings skipped (NO_INVESTMENT_ACCOUNTS)')
+    expect(output[0]).toContain('trades skipped (NO_INVESTMENT_ACCOUNTS)')
+  })
+
+  it('--only picks one product; no flag runs both', async () => {
+    await makeItem('1')
+    const item: FakeItem = {
+      ...inv(),
+      products: ['transactions', 'investments'],
+      sync: () => ({
+        added: [{ id: 'a', account: 'inv', amount: 4 }],
+        next: 'cur-1',
+      }),
+    }
+    const { client, syncCalls, holdingsCalls } = fakePlaid({
+      [tokenFor('1')]: item,
+    })
+
+    await run(client, { only: 'investments' })
+    expect(syncCalls).toHaveLength(0)
+    expect(holdingsCalls).toHaveLength(1)
+    expect(output.at(-1)).toBe(
+      'Total: 1/1 institutions synced, 1 accounts upserted, holdings 1 upserted, trades 1 added / 0 updated',
+    )
+
+    output.length = 0
+    await run(client, { only: 'transactions' })
+    expect(syncCalls).toHaveLength(1)
+    expect(holdingsCalls).toHaveLength(1)
+    expect(output.at(-1)).toBe(
+      'Total: 1/1 institutions synced, 1 accounts upserted, transactions 1 added / 0 modified / 0 removed',
+    )
+
+    output.length = 0
+    await run(client)
+    expect(syncCalls).toHaveLength(2)
+    expect(holdingsCalls).toHaveLength(2)
+    expect(output.at(-1)).toContain('transactions')
+    expect(output.at(-1)).toContain('holdings')
+  })
+
+  it('does not run investments for items without the product', async () => {
+    await makeItem('1')
+    const { client, holdingsCalls, tradeCalls } = fakePlaid({
+      [tokenFor('1')]: inv({ products: ['transactions'] }),
+    })
+    await run(client)
+    expect(holdingsCalls).toHaveLength(0)
+    expect(tradeCalls).toHaveLength(0)
   })
 })
