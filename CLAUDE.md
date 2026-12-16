@@ -33,6 +33,7 @@ Tooling: Vite (fe), Express (be), Vitest, ESLint + Prettier in both projects. Ty
 
 ## Hard rules
 - Never read, edit, print, or commit secrets: `.env*` (including `plaid-test/.env`), Plaid tokens or keys, and database URLs. The repo is public.
+- Never read, list, open, or print anything in `%LOCALAPPDATA%\plaid-tokens` (or wherever `PLAID_TOKENS_DIR` points): those files hold plaintext Plaid access tokens. Never run `import:plaid-tokens` against real token files or Neon; only the owner runs it. Tests use a temporary directory of fake files and the local test Postgres.
 - `plaid-test/` is gitignored and must stay that way. Reading the Quickstart code there is fine; copy only the code you need into `be/`, never its env or credential files.
 - Never put real account data (balances, transactions, account names, merchants) in logs, tests, fixtures, docs, commit messages, or Discord alerts.
 - No real names, payees, merchants, rule patterns, or amounts in committed files (code, tests, seed data, docs, comments). Use fake examples like "ACME LANDLORD". Categorization rules (for example, the rent payee) live in the database only.
