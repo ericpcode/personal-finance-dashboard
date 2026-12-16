@@ -83,10 +83,45 @@ export interface BackupCheck {
   staleAgeDays: number | null
 }
 
-/** Stale means older than 14 days (strictly), or no backup at all. */
+/** Which kinds of backup this machine is expected to have. */
+export interface ExpectedKinds {
+  db: boolean
+  tokens: boolean
+}
+
+export const ALL_KINDS_EXPECTED: ExpectedKinds = { db: true, tokens: true }
+
+/**
+ * BACKUP_KINDS_EXPECTED: "db,tokens" (the default), "db", or "tokens", in any
+ * order, with optional spaces. The jobs container has no Plaid token files,
+ * so it expects "db" only. Anything else (a typo, an empty item, an unknown
+ * word) is ignored and both kinds are expected, so a bad value can only make
+ * the check stricter, never switch a check off. `ignored` says that happened.
+ */
+export function parseExpectedKinds(raw: string | undefined): {
+  expected: ExpectedKinds
+  ignored: boolean
+} {
+  if (raw === undefined || raw.trim() === '') {
+    return { expected: ALL_KINDS_EXPECTED, ignored: false }
+  }
+  const words = raw.split(',').map((w) => w.trim())
+  const known = words.every((w) => w === 'db' || w === 'tokens')
+  if (!known) return { expected: ALL_KINDS_EXPECTED, ignored: true }
+  return {
+    expected: { db: words.includes('db'), tokens: words.includes('tokens') },
+    ignored: false,
+  }
+}
+
+/**
+ * Stale means older than 14 days (strictly), or no backup at all. A kind that
+ * is not expected is never stale (its age is still reported).
+ */
 export function checkBackups(
   names: { db: readonly string[]; tokens: readonly string[] },
   now: Date,
+  expected: ExpectedKinds = ALL_KINDS_EXPECTED,
 ): BackupCheck {
   const newest = {
     database: newestBackupTime(names.db, 'db'),
@@ -97,8 +132,9 @@ export function checkBackups(
     tokens: newest.tokens ? ageMs(newest.tokens, now) : null,
   }
   const limit = BACKUP_STALE_DAYS * DAY_MS
-  const dbStale = age.database === null || age.database > limit
-  const tokensStale = age.tokens === null || age.tokens > limit
+  const dbStale = expected.db && (age.database === null || age.database > limit)
+  const tokensStale =
+    expected.tokens && (age.tokens === null || age.tokens > limit)
   const staleKind: BackupKindValue | null =
     dbStale && tokensStale
       ? 'database and tokens'

@@ -39,7 +39,6 @@ const JOBS = [
     failExit: 1,
   },
   { name: 'backup:db', file: 'scripts/backupDb.ts', failExit: 1 },
-  { name: 'backup:tokens', file: 'scripts/backupTokens.ts', failExit: 1 },
 ] as const
 
 let withSetting: Awaited<ReturnType<typeof createThrowawayDb>>
@@ -230,5 +229,32 @@ describe.each(JOBS)('$name', ({ file, failExit }) => {
       expect(r.all).not.toContain('SECRET')
     },
     T,
+  )
+})
+
+describe('backup:tokens is exempt from the guard (its files live on the PC)', () => {
+  const file = 'scripts/backupTokens.ts'
+
+  it.each<Record<string, string>>([
+    { JOBS_RUNNER_ID: 'container' },
+    { JOBS_RUNNER_ID: 'local' },
+    { JOBS_RUNNER_ID: 'SECRET_not_a_runner' },
+    { JOBS_RUNNER_ID: 'container', JOBS_FORCE: '1' },
+  ])(
+    'runs its own body whatever the runner setting says: %j',
+    async (extra) => {
+      await writeRunnerSetting(withSetting.db, 'local')
+      const r = runJob(file, {
+        DATABASE_URL: urlFor(withSetting.name),
+        ...extra,
+      })
+      // No guard line of any kind, and the job's own failure (the token
+      // folder does not exist), which proves the body ran.
+      expect(r.all).not.toContain('jobs:')
+      expect(r.code).toBe(1)
+      expect(r.all).not.toContain('SECRET')
+      expect(readdirSync(backupDir)).toEqual([])
+    },
+    90_000,
   )
 })

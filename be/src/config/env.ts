@@ -85,6 +85,20 @@ const envSchema = z.object({
   BACKUP_DIR: z.string().optional(),
   PG_DOCKER_IMAGE: z.string().optional(),
   /**
+   * How backup:db runs pg_dump: "docker" (the default: in a throwaway
+   * postgres container, for a PC with Docker) or "local" (pg_dump is on PATH,
+   * as in the jobs image, which has no Docker). Validated when backup:db
+   * starts (requirePgDumpMode).
+   */
+  PG_DUMP_MODE: z.string().optional(),
+  /**
+   * Which backup kinds alerts:check-stale expects: "db,tokens" (the
+   * default), "db", or "tokens". The jobs container has no token files, so
+   * it sets "db". A plain optional string: a bad value is ignored by the
+   * check (naming the variable) and never stops it.
+   */
+  BACKUP_KINDS_EXPECTED: z.string().optional(),
+  /**
    * Discord webhook for sync:all failure alerts. Optional; checked only when
    * set. Holds a secret token, so it is never printed.
    */
@@ -199,6 +213,17 @@ export function requireBackupEncryptionKey(env: Env): Buffer {
 }
 
 export const DEFAULT_PG_DOCKER_IMAGE = 'postgres:18'
+
+export type PgDumpMode = 'docker' | 'local'
+
+/** PG_DUMP_MODE: "docker" (default) or "local". Anything else is an error. */
+export function requirePgDumpMode(env: Env): PgDumpMode {
+  const mode = env.PG_DUMP_MODE?.trim() || 'docker'
+  if (mode !== 'docker' && mode !== 'local') {
+    throw new Error('PG_DUMP_MODE must be docker or local')
+  }
+  return mode
+}
 
 /**
  * PG_DOCKER_IMAGE, or postgres:18. Must look like an image reference, so it

@@ -284,9 +284,15 @@ Unregister-ScheduledTask -TaskName 'finance-sync-all' -Confirm:$false   # remove
 
 The task runs only while you're logged on, which is enough for a personal machine. npm runs the script from `be/`, so `be/.env` is found, and the exit code passes through `npm` and `cmd` to `LastTaskResult`. The log holds only the counts-only output above. The new log lines carry no timestamps; the task history in Task Scheduler shows when each run happened.
 
+### Where Plaid tokens live
+
+- **In the database, encrypted.** `plaid_items.access_token_encrypted` holds each institution's access token, AES-256-GCM encrypted with `TOKEN_ENCRYPTION_KEY`. Only `sync:all` and `sync:plaid` (and the one-time `import:plaid-tokens`) decrypt them. The API server never does, so it does not need `TOKEN_ENCRYPTION_KEY`, and a server that runs `sync:all` needs only that key (plus the Plaid client settings), not any token file.
+- **As plaintext files, on your PC only.** The files in `PLAID_TOKENS_DIR` were the source for the one-time import. They are the recovery source if the database rows are ever lost, and `backup:tokens` keeps an encrypted copy of them.
+- **So `backup:tokens` is a PC job.** On a server those files do not exist, and the job would fail every week and alert. It is not behind the active-runner guard, the jobs container does not run it, and the container's staleness check is told not to expect token backups (`BACKUP_KINDS_EXPECTED=db`, see `docs/ALERTS.md`). The database dump the container makes already contains the encrypted rows. Keep running `backup:tokens` on your PC, and keep `TOKEN_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_KEY` in a password manager: no backup can be decrypted without them.
+
 ### Active runner (which place runs the jobs)
 
-Two places can trigger the same scheduled jobs: your Windows Task Scheduler tasks, which run the npm scripts directly, and later a containerized `jobs` service. A setting in the database says which one is allowed to run them, so a job never runs twice. It covers `sync:all`, `alerts:check-stale`, `backup:db`, and `backup:tokens`. Scripts you run by hand and the API server are not guarded.
+Two places can trigger the same scheduled jobs: your Windows Task Scheduler tasks, which run the npm scripts directly, and later a containerized `jobs` service. A setting in the database says which one is allowed to run them, so a job never runs twice. It covers `sync:all`, `alerts:check-stale`, and `backup:db`. **`backup:tokens` is not covered:** it backs up the Plaid token files, which exist only on your PC, so it always runs there whatever the setting says and the container never runs it (see "Where Plaid tokens live" below). Scripts you run by hand and the API server are not guarded.
 
 - **The setting** is the `app_settings` row `jobs_active_runner`, with the value `local` or `container` (a check constraint allows nothing else). **No row means `local`**, so the setup you have today keeps working unchanged.
 - **Each run's identity** is the environment variable `JOBS_RUNNER_ID`: `local` (the default, which is what the Windows tasks are) or `container` (set by the jobs service). Any other value is a configuration error: the job prints `jobs: invalid JOBS_RUNNER_ID (use local or container)`, does nothing else, raises no alert, and exits 2.
@@ -317,7 +323,7 @@ npm --prefix be run jobs:runner -- --set local       # active runner set to loca
 
 1. Apply the migration (`npm --prefix be run db:migrate`). Until you do, nothing changes: the Windows tasks run as before, and a `container` identity skips with `runner_table_missing`.
 2. `npm --prefix be run jobs:runner -- --show` should print `active runner: local (default, no row)`.
-3. Deploy the jobs service with `JOBS_RUNNER_ID=container` and schedule **all four** jobs there, including `alerts:check-stale`. While `local` is active its runs only print `jobs: skipped, active runner is local`, so you can see it is scheduled and working.
+3. Deploy the jobs service with `JOBS_RUNNER_ID=container` and `BACKUP_KINDS_EXPECTED=db`, and schedule its three jobs there (`sync:all`, `backup:db`, and `alerts:check-stale`). `backup:tokens` stays a task on your PC. While `local` is active its runs only print `jobs: skipped, active runner is local`, so you can see it is scheduled and working.
 4. Switch: `npm --prefix be run jobs:runner -- --set container`. Do it between scheduled times: the guard is checked once, when a job starts, so a run already in progress is not stopped.
 5. The Windows tasks now skip with `jobs: skipped, active runner is container`. Disable them when you are comfortable, so they stop writing that line.
 6. Check the next day's output and that no stale alert appears.
@@ -345,12 +351,13 @@ BACKUP_ENCRYPTION_KEY=<the generated value, no angle brackets>
 # Optional:
 # BACKUP_DIR=D:\somewhere\finance-backups   (default %USERPROFILE%\finance-backups)
 # PG_DOCKER_IMAGE=postgres:18                 (default postgres:18)
+# PG_DUMP_MODE=docker                         (default; "local" runs pg_dump from PATH, for the jobs container)
 ```
 
 - The scripts check these when they start (the server ignores them). The key must be base64 that decodes to exactly 32 bytes and must not equal `TOKEN_ENCRYPTION_KEY`. Errors name the variable, never the value.
 - The scripts refuse to run if `BACKUP_DIR` resolves to a folder inside the repository (links are followed). `*.dump.enc` and `*.tokens.enc` are also gitignored.
 - **Store the key in a password manager, separately from the backups.** Without it no backup can be decrypted. A tokens backup is only as safe as this key.
-- `backup:db` and `restore:check` need Docker Desktop running.
+- `restore:check` needs Docker Desktop running, and so does `backup:db` unless `PG_DUMP_MODE=local`.
 
 **Format.** Every backup file is: magic `PFDBKUP`, a version byte, a random 12-byte IV, the AES-256-GCM ciphertext, and a 16-byte auth tag (`be/src/security/fileCrypto.ts`). The magic and version are authenticated too. A wrong key, a changed byte, or a truncated file fails decryption with an error; a backup is written to a temporary `.partial` file and renamed only when everything succeeded, so a failed run never leaves a file that looks complete.
 
@@ -362,6 +369,7 @@ npm --prefix be run backup:db -- --keep 30
 ```
 
 - Runs `pg_dump --format=custom --no-owner --no-privileges` against `DATABASE_URL` in a throwaway `PG_DOCKER_IMAGE` container (`docker run --rm -e DATABASE_URL ...`), so no local Postgres install is needed. The URL reaches the container only through the environment, never the command line, and no other `.env` variable is passed to Docker.
+- **`PG_DUMP_MODE=local`** runs the same `pg_dump` line directly (`sh -c`, from `PATH`) instead of through Docker. The jobs image sets it, because it has `pg_dump` and no Docker socket. The `pg_dump` process then gets only `PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, the CA-file variables, and `DATABASE_URL`: no key, token, webhook, or `PG*` variable. Any other value of `PG_DUMP_MODE` is an error. If its `pg_dump` is older than the server, the script says so in a fixed message (rebuild with a newer `PG_MAJOR`).
 - With `sslmode=verify-full` in the URL, `sslrootcert=system` is added so libpq in the container verifies Neon's certificate against the container's CA store.
 - The dump streams straight into encryption: `BACKUP_DIR\db-<UTC timestamp>.dump.enc`, for example `db-20261215T030000Z.dump.enc`. Plaintext is never written to disk.
 - Then the oldest `db-*.dump.enc` files beyond `--keep` are deleted. Tokens backups and other files are never pruned.

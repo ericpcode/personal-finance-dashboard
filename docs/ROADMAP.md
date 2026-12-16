@@ -44,7 +44,8 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [ ] **Demo mode (backend)**: a separate database seeded with fake data (`seedFakeData`), so a hosted copy can be shown without real data.
 - [ ] **Scheduled jobs**: decide whether they stay on the local machine or move to the host.
 - [x] **Active runner guard**: a `jobs_active_runner` setting (`local` or `container`) and a per-run identity (`JOBS_RUNNER_ID`) so the scheduled jobs never run twice; `jobs:runner` shows or changes it, and `--force` bypasses it. See `docs/DATABASE.md`.
-- [ ] **Containerized `jobs` service**: schedule the four jobs in a container with `JOBS_RUNNER_ID=container`, then cut over with `jobs:runner -- --set container` (rollback: `--set local`).
+- [ ] **Watch the token backup after the jobs cutover**: the PC's `backup:tokens` is not guarded, but its staleness is only checked by `alerts:check-stale`, which the PC skips once the active runner is `container`. Add a PC-side check for token backups (or a heartbeat), so a PC task that stops running is noticed.
+- [ ] **Containerized `jobs` service**: schedule three jobs (`sync:all`, `backup:db`, `alerts:check-stale`) in a container with `JOBS_RUNNER_ID=container` and `BACKUP_KINDS_EXPECTED=db` (`backup:tokens` stays on the PC), then cut over with `jobs:runner -- --set container` (rollback: `--set local`).
 
 ### Operations and security
 

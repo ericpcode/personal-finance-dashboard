@@ -92,6 +92,27 @@ export async function runForOutput(
   }
 }
 
+/**
+ * A fixed message for a pg_dump that ran directly (PG_DUMP_MODE=local) and
+ * failed. The collected stderr is only matched against one pattern here and
+ * is never printed.
+ */
+export function describeLocalExit(
+  step: string,
+  code: number,
+  stderr: string,
+): string {
+  if (code === 127) {
+    return `${step} failed: ${step} was not found on PATH (is the Postgres client installed?)`
+  }
+  if (
+    /server version mismatch|aborting because of server version/i.test(stderr)
+  ) {
+    return `${step} failed: its version is older than the database server's (rebuild the image with a newer PG_MAJOR)`
+  }
+  return `${step} failed (exit code ${code}; details hidden)`
+}
+
 /** A fixed message for a docker exit code. Never includes stderr. */
 export function describeExit(step: string, code: number): string {
   if (code === 127) return `${step} failed: docker was not found on PATH`
@@ -114,6 +135,10 @@ const APP_ENV_NAMES = new Set([
   'BACKUP_ENCRYPTION_KEY',
   'BACKUP_DIR',
   'PG_DOCKER_IMAGE',
+  'PG_DUMP_MODE',
+  'API_TOKEN',
+  'DISCORD_WEBHOOK_URL',
+  'DISCORD_WEBHOOK_URL_P1',
   'PLAID_CLIENT_ID',
   'PLAID_SECRET',
   'PLAID_ENV',
@@ -135,6 +160,36 @@ export function dockerEnv(
     if (!APP_ENV_NAMES.has(name.toUpperCase())) env[name] = value
   }
   return { ...env, ...extra }
+}
+
+/** The only parent variables a directly run pg_dump may see. */
+const LOCAL_PG_DUMP_ENV_NAMES = [
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'TZ',
+  'LANG',
+  'LC_ALL',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+]
+
+/**
+ * Environment for a pg_dump that runs directly (PG_DUMP_MODE=local): a short
+ * allowlist from the parent, plus DATABASE_URL. Nothing else gets through, so
+ * no key, token, webhook, or PG* variable (which libpq would honor) reaches
+ * pg_dump or the shell that starts it.
+ */
+export function localPgDumpEnv(
+  base: NodeJS.ProcessEnv,
+  databaseUrl: string,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const name of LOCAL_PG_DUMP_ENV_NAMES) {
+    const value = base[name]
+    if (value !== undefined) env[name] = value
+  }
+  return { ...env, DATABASE_URL: databaseUrl }
 }
 
 /**

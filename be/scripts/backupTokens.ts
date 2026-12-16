@@ -8,19 +8,21 @@
  * and encrypts it to BACKUP_DIR/tokens-<UTC timestamp>.tokens.enc. Needs
  * BACKUP_ENCRYPTION_KEY. Prints the file count only. See
  * backup/tokenBackup.ts.
+ *
+ * NOT behind the active-runner guard (src/jobs/runnerGuard.ts): the token
+ * files exist only on the owner's PC, so this job belongs to the PC whatever
+ * the active runner is, and the jobs container does not run it. Output is
+ * timestamped like the other unattended jobs.
  */
 import { loadEnv, requireBackupEncryptionKey } from '../src/config/env.js'
-import { withoutForce } from '../src/jobs/runnerGuard.js'
 import { stampedLog } from '../src/logging/timestamp.js'
-import { runGuardedCli } from './backup/cli.js'
+import { runCli } from './backup/cli.js'
 import { assertOutsideRepo, resolveBackupDir } from './backup/paths.js'
 import { backupTokens } from './backup/tokenBackup.js'
 import { resolveTokensDir, SafeError } from './plaidTokenLoader.js'
 
 async function main(): Promise<number> {
-  if (withoutForce(process.argv.slice(2)).length > 0) {
-    throw new SafeError('Usage: backup:tokens [--force]')
-  }
+  if (process.argv.length > 2) throw new SafeError('Usage: backup:tokens')
 
   const env = loadEnv()
   const key = requireBackupEncryptionKey(env)
@@ -37,7 +39,7 @@ async function main(): Promise<number> {
   return 0
 }
 
-// The guard comes first: a skipped run does nothing else (see runnerGuard.ts).
-void runGuardedCli(main, 'Token backup failed (details hidden)', {
+void runCli(main, 'Token backup failed (details hidden)', {
   alertId: 'backup_tokens_failed',
+  stamp: true,
 })
