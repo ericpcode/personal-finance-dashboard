@@ -12,7 +12,7 @@ export interface AppOptions {
   apiToken?: string
   /** APP_TIMEZONE. */
   timeZone?: string
-  /** Clock, for tests. */
+  /** Clock, for tests: the API's "today" and the request log's time. */
   now?: () => Date
   /** Where request log lines go. Defaults to the console. */
   log?: Logger
@@ -22,7 +22,7 @@ export function createApp(options: AppOptions = {}): Express {
   const app = express()
   app.disable('x-powered-by')
   // No body parser: nothing in this API accepts a request body.
-  app.use(requestLogger(options.log ?? consoleLogger))
+  app.use(requestLogger(options.log ?? consoleLogger, options.now))
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' })

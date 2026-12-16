@@ -239,7 +239,7 @@ What it does:
 2. **Sync.** The same as `sync:plaid` with no flags. Transient failures (network errors, timeouts, HTTP 429 and 5xx) are retried up to 2 times per institution, waiting 2 then 4 seconds. Permanent errors (`ITEM_LOGIN_REQUIRED`, the codes that mark an item `error`, products not ready or not supported) are never retried. Items already in `login_required` or `error` aren't synced, and count as failing until they're fixed.
 3. **Classify.** The same as `classify:run`. It runs if at least one institution synced (or there are no Plaid items at all), and is skipped if the database is unreachable or no institution could be synced.
 
-Output is one line per step with counts only, then the exit code's meaning. It never prints institution or account names, ids, tokens, amounts, or merchants. To see which institution failed, run `sync:plaid` by hand.
+Output is one line per step with counts only, then the exit code's meaning. Every line starts with a UTC timestamp (ISO 8601 with milliseconds and a `Z`), because the scheduled task appends the output to a log file; the samples below leave it out to stay readable. It never prints institution or account names, ids, tokens, amounts, or merchants. To see which institution failed, run `sync:plaid` by hand.
 
 ```text
 Sync: 3/4 active institutions synced, 1 failed, 2 retries; 9 accounts, transactions 14 added / 2 modified / 0 removed, holdings 21, trades 1 added / 0 updated; 1 need re-login

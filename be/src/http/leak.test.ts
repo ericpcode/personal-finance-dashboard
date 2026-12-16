@@ -69,7 +69,7 @@ const FAILURES: [string, () => unknown][] = [
 ]
 
 const LINE =
-  /^level=(info|warn|error) method=(GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE|OTHER) route=(-|\/[A-Za-z0-9_/-]*) status=\d{3}( code=[a-z_]+)?( reason=[a-z_]+)?( detail=[a-z_]+)? ref=[0-9a-f]{8} ms=\d+( aborted=yes)?( sqlstate=[0-9A-Z]{5})?( error=[A-Z][A-Za-z0-9]*)?( at=[A-Za-z0-9_./-]+:\d+)?( hint="[A-Za-z0-9 .:_-]+")?$/
+  /^level=(info|warn|error) time=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z method=(GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE|OTHER) route=(-|\/[A-Za-z0-9_/-]*) status=\d{3}( code=[a-z_]+)?( reason=[a-z_]+)?( detail=[a-z_]+)? ref=[0-9a-f]{8} ms=\d+( aborted=yes)?( sqlstate=[0-9A-Z]{5})?( error=[A-Z][A-Za-z0-9]*)?( at=[A-Za-z0-9_./-]+:\d+)?( hint="[A-Za-z0-9 .:_-]+")?$/
 
 const BODY_KEYS = new Set([
   'status',
@@ -248,13 +248,25 @@ describe('successful requests', () => {
 describe('the strict line format itself', () => {
   it('rejects a line with anything extra, so the check above can fail', () => {
     const good =
-      'level=error method=GET route=/api/accounts status=503 code=service_unavailable reason=schema_out_of_date ref=0123abcd ms=4 sqlstate=42703 hint="run npm run db:migrate"'
+      'level=error time=2026-06-15T16:00:00.000Z method=GET route=/api/accounts status=503 code=service_unavailable reason=schema_out_of_date ref=0123abcd ms=4 sqlstate=42703 hint="run npm run db:migrate"'
     expect(good).toMatch(LINE)
     for (const bad of [
       `${good} message=boom`,
       `${good} query=SELECT`,
       good.replace('route=/api/accounts', 'route=/api/accounts?x=1'),
       good.replace('ref=0123abcd', 'ref=SECRET'),
+      // The time must be exactly ISO 8601 UTC with milliseconds and a Z.
+      good.replace('time=2026-06-15T16:00:00.000Z', 'time=SECRET'),
+      good.replace('time=2026-06-15T16:00:00.000Z', 'time=2026-06-15'),
+      good.replace(
+        'time=2026-06-15T16:00:00.000Z',
+        'time=2026-06-15T16:00:00Z',
+      ),
+      good.replace(
+        'time=2026-06-15T16:00:00.000Z',
+        'time=2026-06-15T12:00:00.000-04:00',
+      ),
+      good.replace('time=2026-06-15T16:00:00.000Z ', ''),
       good.replace('method=GET', 'method=SECRETVERB'),
       `${good} at=/home/x/src/a.ts:1`,
     ]) {

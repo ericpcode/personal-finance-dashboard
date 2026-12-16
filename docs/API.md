@@ -69,10 +69,11 @@ A `500` never has a `reason`. A SQLSTATE the table does not list (for example `2
 The backend writes one line per request (not `/health`), when the response finishes:
 
 ```
-level=warn method=GET route=/api/transactions status=400 code=invalid_request ref=9f3c01ab ms=3
-level=error method=GET route=/api/accounts status=503 code=service_unavailable reason=schema_out_of_date ref=9f3c01ab ms=12 sqlstate=42703 error=Error at=src/db/queries/run.ts:16 hint="run npm run db:migrate"
+level=warn time=2026-06-15T16:00:00.123Z method=GET route=/api/transactions status=400 code=invalid_request ref=9f3c01ab ms=3
+level=error time=2026-06-15T16:00:07.250Z method=GET route=/api/accounts status=503 code=service_unavailable reason=schema_out_of_date ref=9f3c01ab ms=12 sqlstate=42703 error=Error at=src/db/queries/run.ts:16 hint="run npm run db:migrate"
 ```
 
+- `time` is when the response finished, in UTC: ISO 8601 with milliseconds and a trailing `Z`. It is the server's clock and nothing else, and it comes right after `level`, so a line still starts with `level=`.
 - `level` is `info` for 2xx and 3xx, `warn` for 4xx, `error` for 5xx. `route` is the route pattern, never the query string or any value from the URL; a path no route matched is `-`. `method` is one of the standard methods, else `OTHER`. `ms` is the duration. `aborted=yes` means the client left before the response finished.
 - `code`, `reason`, `ref`, and `detail` come from the catalog and are not taken from an error. `detail` (401 and 404 only) is never in the response.
 - 5xx lines add `sqlstate` (a 5-character Postgres code, if there was one), `error` (the class name, checked against a strict pattern), and `at` (the first stack frame inside this project, as a repo-relative `path:line`; frames in `node_modules`, Node, or outside the project are skipped). A line with a `reason` also has a fixed `hint`.
