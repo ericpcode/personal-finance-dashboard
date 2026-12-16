@@ -32,7 +32,7 @@ describe('AppShell', () => {
     mockFetch(() => jsonResponse(netWorthFixture))
     renderApp({ token: TOKEN })
     const user = userEvent.setup()
-    for (const name of ['Spending', 'Holdings']) {
+    for (const name of ['Holdings']) {
       await user.click(await screen.findByRole('link', { name }))
       expect(await screen.findByRole('heading', { name })).toBeInTheDocument()
       expect(screen.getByText('Coming soon.')).toBeInTheDocument()

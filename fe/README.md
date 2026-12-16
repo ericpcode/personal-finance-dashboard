@@ -69,6 +69,19 @@ Five cards, each fetching and failing on its own (skeleton, error with Try again
 - **Accessibility:** every chart has a descriptive `aria-label` and a visually hidden data table with every value. The hidden table is wrapped in an `sr-only` div (not the table itself, which would stretch the page sideways).
 - **Bundle:** ECharts is loaded lazily as its own file the first time a chart is shown, so the unlock screen stays small.
 
+## Spending page
+
+`/spending` shows one month of spending by category from `/api/spending/categories`.
+
+- **Period:** a **Year** dropdown and a **Month** dropdown (native `<select>`s, since Safari desktop has no month input), with Previous and Next. The month list starts with **Whole year**; in that mode the arrows step by year, otherwise by month. Only the last 24 months are offered, so the first year may be partial, and nothing past the current month in `APP_TIMEZONE`. Changing the year keeps the same month where it exists. `?month=2026-05` selects a month and `?year=2025` a whole year (a month wins if both are given); a future or invalid value is clamped or ignored. A year is requested as `from`/`to` (January 1 to December 31) instead of `month`.
+- **Bars:** the overview's chart, every category with net spend, biggest first. There is no top-8 cap and no "Other", so nothing is added up. A category whose refunds exceeded its spending is left out, with a note that the rows may not add up to the total. Uncategorized is its own labeled row. The "Total spent" figure is the API's `total`.
+- **Drill-down:** the page loads the `top` and `detailed` levels. **Subcategories** (shown only where a category has some) lists that category's subcategories, with the parent's own total from the API and a link to all of its transactions. Spending recorded directly on the parent appears as "<name> (no subcategory)" with no link, because a category filter also matches subcategories. `?category=<id>` holds the drilled category; changing month returns to the top level. If the detailed level fails, the page still works without drill-down.
+- **Links:** every row has **View transactions**, which opens `/transactions` filtered to the dates the page is showing (a month, or January 1 to December 31), that category, and `flow=expense`. Uncategorized uses the Uncategorized choice. The links are built with the Transactions page's own URL serializer, and a test reads them back with its parser.
+- **Counts:** spending covers completed expenses only. Pending items and transfers are left out, so a category's transaction list can show a few more rows. The page says so.
+- **Accessibility:** the chart has a descriptive label and a hidden data table; the visible list holds the links and buttons, since a canvas cannot.
+- **States:** skeleton while loading (no digits), an error with Try again, "No spending recorded for this month." ("this year" in the year view), and the previous period stays on screen, dimmed, while the next one loads.
+- **Demo mode:** all twelve months have fake spending that adds up to the demo monthly summary (a year adds up its months), with a drill-down (Housing, Food and Drink) and one month with a net-refund category. Months outside the twelve are empty.
+
 ## Transactions page
 
 `/transactions` shows `/api/transactions` as a table: date, description, account, category, amount.
@@ -89,7 +102,7 @@ src/
   auth/       AuthProvider (token and session state) and the unlock screen
   demo/       fake data behind the same client interface
   app/        shell (sidebar or top nav), navigation, stub pages
-  features/   one folder per page (overview, transactions)
+  features/   one folder per page (overview, transactions, spending)
   components/ Chart and ThemeToggle; ui/ holds the shadcn components
   lib/        money and date formatting, safe storage, ECharts setup
   security/   Content-Security-Policy builder
