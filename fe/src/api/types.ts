@@ -1,0 +1,48 @@
+import type {
+  AccountsResponse,
+  Holdings,
+  MonthlySummary,
+  NetWorth,
+  NetWorthHistory,
+  SpendingByCategory,
+  TransactionsPage,
+} from './schemas.ts'
+
+export type FlowType = 'income' | 'expense' | 'transfer'
+
+export type TransactionFilters = {
+  limit?: number
+  cursor?: string
+  from?: string
+  to?: string
+  accountId?: string
+  categoryId?: string
+  flowType?: FlowType
+}
+
+/**
+ * Everything the UI needs from the backend. The HTTP client and the demo
+ * client both implement it, so pages never know which one they are using.
+ */
+export interface ApiClient {
+  getAccounts(options?: {
+    includeInactive?: boolean
+  }): Promise<AccountsResponse>
+  getNetWorth(options?: { date?: string }): Promise<NetWorth>
+  getNetWorthHistory(options?: {
+    from?: string
+    to?: string
+  }): Promise<NetWorthHistory>
+  getMonthlySummary(options?: {
+    from?: string
+    to?: string
+  }): Promise<MonthlySummary>
+  getSpendingByCategory(options?: {
+    month?: string
+    from?: string
+    to?: string
+    level?: 'top' | 'detailed'
+  }): Promise<SpendingByCategory>
+  getTransactions(filters?: TransactionFilters): Promise<TransactionsPage>
+  getHoldings(): Promise<Holdings>
+}

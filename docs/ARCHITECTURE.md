@@ -6,7 +6,7 @@ A private personal finance dashboard with a secondary AI chat tab. The dashboard
 ## Decisions
 | Area | Decision |
 | --- | --- |
-| Frontend | React + TypeScript in `fe/`, built with Vite |
+| Frontend | React + TypeScript in `fe/`, built with Vite. Tailwind, shadcn/ui, ECharts, React Router, TanStack Query. See [Frontend](#frontend) |
 | Backend | Node v26 + TypeScript (ESM) in `be/`, Express 5, env validated with Zod |
 | Database | Postgres on Neon |
 | DB access | Drizzle (schema in TS, migrations via drizzle-kit, typed queries) with the `pg` driver |
@@ -140,6 +140,27 @@ Read-only GET endpoints under `/api` serve the dashboard (`be/src/routes/`, thin
 - **Errors** are `{ error: { code, message } }` with generic messages and stable codes (`invalid_request`, `unauthorized`, `not_found`, `internal_error`). No stack traces, SQL, data, or tokens in responses or logs. Request bodies and query strings are never logged.
 - **Fake data:** `be/src/db/seed/fakeData.ts` holds the seed for tests and demo mode, and refuses databases whose name doesn't contain `test`.
 
+## Frontend
+
+React 19 + TypeScript + Vite in `fe/`. Setup, commands, and settings are in `fe/README.md`.
+
+- **Styling:** Tailwind CSS 4 (Vite plugin, compiled to one stylesheet) and shadcn/ui. The shadcn components live in `fe/src/components/ui/` and only the ones in use are added. A system font stack (no web fonts, no CDN), neutral palette with one blue accent, `tabular-nums` for money, light/dark/system theme.
+- **Charts:** ECharts imported from `echarts/core` only (`src/lib/echarts.ts` registers the line chart, grid, tooltip, and canvas renderer; add others there when a page needs them). `<Chart option ariaLabel />` handles resize, disposal, and light/dark. No chart is drawn yet, so ECharts is not in the bundle until one is.
+- **Routing and data:** React Router for pages; TanStack Query for fetching (loading and error states, retry, in-memory cache that is never persisted and is cleared on lock). It does not retry a 401, a rejected request, or a malformed response.
+- **API client** (`src/api/`): one `ApiClient` interface implemented by the HTTP client and the demo client. Every response is parsed with a Zod schema (`schemas.ts`) at the boundary, so a bad response throws instead of rendering. Errors carry only generic messages: no token, headers, or bodies, and nothing is logged.
+- **Money:** strings from the API, only formatted (`lib/money.ts`, string operations, no `parseFloat`). The backend computes every total. ESLint bans `Number()`, `parseFloat`, and `parseInt` in `src/`; the one exception, `lib/chartNumber.ts`, feeds chart axes. Expenses arrive negative; flip the sign only for display where it reads better.
+- **Unlock:** the access token is typed by the user, checked with a cheap call (`/api/accounts`) before it is accepted, and kept in `sessionStorage`, or in `localStorage` if "remember on this device" is ticked. It is never bundled or put in a `VITE_*` variable. Any 401 clears it and returns to the unlock screen; the Lock button does the same. This is a second layer behind Tailscale, not a login (see the roadmap).
+- **Demo mode:** `VITE_DEMO=true` (or "Try demo data" on the unlock screen) serves fake data from `src/demo/` through the same `ApiClient` interface with no API calls, and shows a "Demo data" banner. Tests check the demo responses against the real schemas.
+- **Shell:** sidebar on wide screens, top nav on narrow ones. Overview has the net worth card; Transactions, Spending, and Holdings are stubs; Chat is disabled until the AI tab exists.
+
+### Frontend security
+
+- **Content-Security-Policy**, injected as a `<meta>` tag into the production `index.html` only (`src/security/csp.ts`): `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' [API origin]; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'`. Nothing is relaxed: no `unsafe-inline` or `unsafe-eval`. Tailwind compiles to a file; ECharts uses the canvas renderer and sets styles through the CSS object model, which CSP allows. The theme is applied by `public/theme-init.js` (a file, not an inline script). Avoid Radix pieces that inject `<style>` tags (dialogs, scroll areas) or the policy will need `style-src` relaxed. Checked by loading a production demo build in headless Chrome: no violations.
+- **Headers the host should send** (a `<meta>` tag cannot): `frame-ancestors 'none'` (or `X-Frame-Options: DENY`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and the same CSP as a header. Cache hashed files in `/assets` long-term and `index.html` not at all.
+- **No analytics, trackers, or third-party requests.**
+- **Dev server:** Vite proxies `/api` to `DEV_API_TARGET` (default `http://127.0.0.1:3000`), so the backend needs no CORS in development. There is no CORS in the backend.
+- **Production** should serve the built files and `/api` from the same origin (for example, path routing behind Tailscale), so no CORS is needed and `connect-src` stays `'self'`. The host must also fall back to `index.html` for client-side routes. If the API is on a different origin, build with `VITE_API_BASE_URL`, which adds that origin to `connect-src`, and add CORS to the backend for exactly that origin: `GET` only, the `Authorization` header (which forces a preflight), no credentials, no wildcard.
+
 ## Scheduled sync
 
 `npm --prefix be run sync:all` (`be/scripts/syncAll.ts`, logic in `be/src/jobs/syncAll.ts`) runs `syncPlaid` and then `runClassification` unattended. Details, exit codes, and the Task Scheduler example are in `docs/DATABASE.md`.
@@ -192,6 +213,15 @@ personal-finance-dashboard/
 │  └─ package.json
 ├─ fe/                        frontend (React + Vite dashboard and chat UI)
 │  ├─ src/
+│  │  ├─ api/                 typed client, Zod schemas, errors, query client
+│  │  ├─ auth/                unlock screen and token handling
+│  │  ├─ demo/                fake data behind the same client interface
+│  │  ├─ app/                 shell, navigation, stub pages
+│  │  ├─ features/            one folder per page (overview so far)
+│  │  ├─ components/          Chart, ThemeToggle, and ui/ (shadcn)
+│  │  ├─ lib/                 money formatting, storage, ECharts setup
+│  │  ├─ security/            Content-Security-Policy builder
+│  │  └─ theme/               light, dark, and system theme
 │  ├─ README.md
 │  └─ package.json
 ├─ docs/                      architecture and setup notes

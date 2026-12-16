@@ -1,0 +1,166 @@
+/**
+ * Zod schemas for every read-API response (docs/API.md). Every response is
+ * parsed here at the boundary, so a bad response throws instead of rendering
+ * garbage. Money stays a string; the schema only checks it looks like money.
+ * Unknown extra fields are ignored so the backend can add fields safely.
+ */
+import { z } from 'zod'
+
+/** "-12360.00": a decimal string with two decimals. Never a JSON number. */
+const money = z.string().regex(/^-?\d+\.\d{2}$/, 'money')
+/** Quantities and prices have more decimals ("10.00000000"). */
+const decimal = z.string().regex(/^-?\d+(\.\d+)?$/, 'decimal')
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date')
+const isoMonth = z.string().regex(/^\d{4}-\d{2}$/, 'month')
+const id = z.string().min(1)
+
+export const accountTypes = [
+  'checking',
+  'savings',
+  'credit',
+  'loan',
+  'brokerage',
+  'retirement',
+  'crypto',
+  'other',
+] as const
+const accountType = z.enum(accountTypes)
+
+export const buckets = [
+  'cash',
+  'investments',
+  'credit_debt',
+  'excluded',
+] as const
+const bucket = z.enum(buckets)
+
+export const flowTypes = ['income', 'expense', 'transfer'] as const
+const flowType = z.enum(flowTypes)
+
+export const accountSchema = z.object({
+  id,
+  name: z.string(),
+  type: accountType,
+  institution: z.string(),
+  last4: z.string().nullable(),
+  is_active: z.boolean(),
+  balance: money.nullable(),
+  balance_as_of: isoDate.nullable(),
+  bucket,
+})
+export const accountsResponseSchema = z.object({
+  accounts: z.array(accountSchema),
+})
+
+export const netWorthAccountSchema = z.object({
+  id,
+  name: z.string(),
+  institution: z.string(),
+  type: accountType,
+  last4: z.string().nullable(),
+  balance: money,
+  as_of: isoDate,
+  holdings_value: money.nullable(),
+  bucket,
+  stale: z.boolean(),
+})
+
+/** The split shared by the net worth card and each history point. */
+const netWorthTotals = {
+  cash: money,
+  investments: money,
+  total_assets: money,
+  credit_debt: money,
+  net_worth: money,
+  liquid: money,
+}
+
+export const netWorthSchema = z.object({
+  ...netWorthTotals,
+  as_of: isoDate.nullable(),
+  accounts: z.array(netWorthAccountSchema),
+})
+
+export const netWorthHistorySchema = z.object({
+  from: isoDate,
+  to: isoDate,
+  points: z.array(z.object({ date: isoDate, ...netWorthTotals })),
+})
+
+export const monthlySummarySchema = z.object({
+  from: isoMonth,
+  to: isoMonth,
+  months: z.array(
+    z.object({ month: isoMonth, income: money, expenses: money, net: money }),
+  ),
+})
+
+export const spendingSchema = z.object({
+  from: isoDate,
+  to: isoDate,
+  level: z.enum(['top', 'detailed']),
+  total: money,
+  categories: z.array(
+    z.object({
+      category_id: id.nullable(),
+      name: z.string(),
+      parent_id: id.nullable(),
+      parent_name: z.string().nullable(),
+      transactions: z.number().int().nonnegative(),
+      amount: money,
+    }),
+  ),
+})
+
+export const transactionSchema = z.object({
+  id,
+  date: isoDate,
+  amount: money,
+  description: z.string(),
+  merchant: z.string().nullable(),
+  account_id: id,
+  account_name: z.string(),
+  category_id: id.nullable(),
+  category_name: z.string().nullable(),
+  category_source: z.string().nullable(),
+  flow_type: flowType,
+  pending: z.boolean(),
+})
+export const transactionsSchema = z.object({
+  items: z.array(transactionSchema),
+  next_cursor: z.string().nullable(),
+})
+
+export const holdingsSchema = z.object({
+  total_market_value: money,
+  accounts: z.array(
+    z.object({
+      account_id: id,
+      account_name: z.string(),
+      institution: z.string(),
+      account_type: accountType,
+      as_of: isoDate,
+      total_market_value: money,
+      unpriced: z.number().int().nonnegative(),
+      positions: z.array(
+        z.object({
+          symbol: z.string(),
+          security_name: z.string().nullable(),
+          security_type: z.string().nullable(),
+          quantity: decimal,
+          price: decimal.nullable(),
+          market_value: money.nullable(),
+          cost_basis: money.nullable(),
+        }),
+      ),
+    }),
+  ),
+})
+
+export type AccountsResponse = z.infer<typeof accountsResponseSchema>
+export type NetWorth = z.infer<typeof netWorthSchema>
+export type NetWorthHistory = z.infer<typeof netWorthHistorySchema>
+export type MonthlySummary = z.infer<typeof monthlySummarySchema>
+export type SpendingByCategory = z.infer<typeof spendingSchema>
+export type TransactionsPage = z.infer<typeof transactionsSchema>
+export type Holdings = z.infer<typeof holdingsSchema>
