@@ -2,7 +2,7 @@
 
 This document records how the database layer of this project was set up, with the commands used, so the work can be reproduced and reviewed. It contains no real data: all names, patterns, and amounts in examples are fake.
 
-Status: the schema, data loading, Plaid sync, classification, and encrypted backups are done. Scheduled sync, CSV import, and hosting-related steps are still open (see [What's left](#whats-left)).
+Status: the schema, data loading, Plaid sync, classification, encrypted backups, and the unattended `sync:all` refresh are done. CSV import and hosting-related steps are still open (see [What's left](#whats-left)).
 
 ## Overview
 
@@ -58,7 +58,7 @@ All commands are PowerShell, run from the repository root.
 
 Notes:
 - Neon free computes scale to zero after about 5 minutes of inactivity, so the first query after a quiet period is slow.
-- Free-plan history retention is short (hours), so take your own backups (see [step 10](#10-encrypted-backups)).
+- Free-plan history retention is short (hours), so take your own backups (see [step 11](#11-encrypted-backups)).
 - `pg` prints a warning that `sslmode=require` is treated as `verify-full`. To keep the strict behavior and silence it, use `sslmode=verify-full` in the URL.
 
 ### 2. Apply migrations
@@ -124,7 +124,7 @@ npm --prefix be run import:plaid-tokens -- --dry-run   # validate and count, wri
 npm --prefix be run import:plaid-tokens                # insert for real
 ```
 
-Keep the plaintext originals, and back them up encrypted with `backup:tokens` (see [step 10](#10-encrypted-backups)).
+Keep the plaintext originals, and back them up encrypted with `backup:tokens` (see [step 11](#11-encrypted-backups)).
 
 ### 7. Sync from Plaid
 
@@ -182,7 +182,73 @@ from categories c where c.name = 'Rent' and c.parent_id is null;
 
 After adding rules, run `classify:run` again. Use specific patterns; a broad one can re-tag unrelated transactions or break transfer pairs. A rule with `flow_type = 'transfer'` can mark one-sided moves (for example money sent to an account whose activity is not synced as transactions).
 
-### 10. Encrypted backups
+### 10. Scheduled sync
+
+`sync:all` is the full data refresh in one command, made to run unattended: Plaid sync (transactions and investments, every active institution), then classification.
+
+```powershell
+npm --prefix be run sync:all
+```
+
+What it does:
+
+1. **Lock.** Takes a Postgres advisory lock for the whole run. If another `sync:all` holds it, it prints `Another sync:all run is in progress; this run did nothing` and exits 0, so overlapping schedules are harmless. The lock is released when the run ends (or when its connection closes, if the process dies). Advisory locks need a direct connection: keep connection pooling off in `DATABASE_URL`, as in step 1.
+2. **Sync.** The same as `sync:plaid` with no flags. Transient failures (network errors, timeouts, HTTP 429 and 5xx) are retried up to 2 times per institution, waiting 2 then 4 seconds. Permanent errors (`ITEM_LOGIN_REQUIRED`, the codes that mark an item `error`, products not ready or not supported) are never retried. Items already in `login_required` or `error` aren't synced, and count as failing until they're fixed.
+3. **Classify.** The same as `classify:run`. It runs if at least one institution synced (or there are no Plaid items at all), and is skipped if the database is unreachable or no institution could be synced.
+
+Output is one line per step with counts only, then the exit code's meaning. It never prints institution or account names, ids, tokens, amounts, or merchants. To see which institution failed, run `sync:plaid` by hand.
+
+```text
+Sync: 3/4 active institutions synced, 1 failed, 2 retries; 9 accounts, transactions 14 added / 2 modified / 0 removed, holdings 21, trades 1 added / 0 updated; 1 need re-login
+Classify: 16 transactions updated, 1 transfer pairs created, 15 categorized from Plaid, 0 by rule, 0 ambiguous legs, 0 invalid rules skipped
+Alert: sent
+Exit 1: partial failure (some institutions or steps failed)
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Everything succeeded, or another run held the lock and this one did nothing |
+| 1 | Partial failure: at least one institution failed (or needs re-login), or classification failed, but something synced |
+| 2 | Hard failure: bad configuration, database unreachable, or no institution could be synced. Classification is skipped |
+
+**Discord alerts (optional).** When the exit code isn't 0, `sync:all` sends one generic message, for example `Finance sync finished with 1 of 4 institutions failing. 1 institution(s) need re-login.` It contains counts only: no names, amounts, ids, or error text. A failed alert prints `Alert: could not be sent (details hidden)` and never changes the exit code. To turn it on:
+
+1. In Discord, open a private channel's **Edit Channel > Integrations > Webhooks > New Webhook**, and copy the webhook URL.
+2. Add it to `be/.env` (never commit it; the URL contains a secret token):
+
+   ```text
+   DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/<id>/<token>
+   ```
+
+   It's checked only when set, and must be an https Discord webhook URL. Leave it out to disable alerts.
+
+**Daily at 6 AM (Windows Task Scheduler).** Register a task for your user that appends the output to a log in the backup folder. `-StartWhenAvailable` runs a missed start (for example when the computer was asleep at 6) as soon as it can. Adjust the repo path:
+
+```powershell
+$repo = 'C:\path\to\personal-finance-dashboard'
+$logDir = "$env:USERPROFILE\finance-backups"
+New-Item -ItemType Directory -Force $logDir | Out-Null
+
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' `
+  -Argument "/c npm --prefix `"$repo\be`" run sync:all >> `"$logDir\sync-all.log`" 2>&1"
+$trigger = New-ScheduledTaskTrigger -Daily -At 6am
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
+  -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'finance-sync-all' -Action $action `
+  -Trigger $trigger -Settings $settings `
+  -Description 'Plaid sync then classification (npm run sync:all)'
+```
+
+```powershell
+Start-ScheduledTask -TaskName 'finance-sync-all'                        # try it now
+Get-ScheduledTaskInfo -TaskName 'finance-sync-all'                      # LastTaskResult is the exit code (0, 1, or 2)
+Get-Content "$env:USERPROFILE\finance-backups\sync-all.log" -Tail 20   # recent output
+Unregister-ScheduledTask -TaskName 'finance-sync-all' -Confirm:$false   # remove it
+```
+
+The task runs only while you're logged on, which is enough for a personal machine. npm runs the script from `be/`, so `be/.env` is found, and the exit code passes through `npm` and `cmd` to `LastTaskResult`. The log holds only the counts-only output above. The new log lines carry no timestamps; the task history in Task Scheduler shows when each run happened.
+
+### 11. Encrypted backups
 
 Four scripts back up the database and the Plaid token files and check that the backups restore. The owner runs them; Claude and tests never do. Backups are written outside the repo and encrypted with their own key.
 
@@ -333,13 +399,14 @@ Each item was one pull request, one at a time, staged by Claude Code and committ
 8. Plaid sync: investments (holdings and trades), plus a fix for accounts that appear only in the investments response.
 9. Classification: transfer matching, Plaid categories, category rules.
 10. Encrypted backups of the database and the Plaid token files, with restore checks.
+11. `sync:all`: unattended sync then classify, with a lock, retries, exit codes, and optional Discord alerts.
 
 ## What's left
 
 Open, roughly by priority:
 
-1. ~~**Backups.**~~ Done: see [step 10](#10-encrypted-backups). Still the owner's job: schedule `backup:db`, keep `BACKUP_ENCRYPTION_KEY` and `TOKEN_ENCRYPTION_KEY` in a password manager, and copy the backups off this machine.
-2. **Scheduled sync.** A recurring job that runs sync then classify. Balance snapshots exist only for days the sync has run, so net-worth history accumulates from the first scheduled run.
+1. ~~**Backups.**~~ Done: see [step 11](#11-encrypted-backups). Still the owner's job: schedule `backup:db`, keep `BACKUP_ENCRYPTION_KEY` and `TOKEN_ENCRYPTION_KEY` in a password manager, and copy the backups off this machine.
+2. ~~**Scheduled sync.**~~ Done: see [step 10](#10-scheduled-sync). Still the owner's job: register the daily task. Balance snapshots exist only for days the sync has run, so net-worth history accumulates from the first scheduled run.
 3. **CSV import** with dedupe: exact match on Plaid transaction id first; CSV rows matched on date, amount, and normalized description. Needed for institutions that cap Plaid history, and for accounts Plaid cannot read fully. Re-running `classify:run` afterwards pairs transfers whose other leg was missing.
 4. **Production migrations.** Decide how migrations run when hosted (the runtime image does not include `be/migrations/`). Current plan: run them as a separate step from a trusted machine or CI, not at container start.
 5. **Demo mode.** A separate database seeded with fake data, so the app can be shown without real data.

@@ -1,0 +1,550 @@
+/**
+ * sync:all against the local test Postgres, with a fake Plaid client and a
+ * fake fetch for Discord. No network, no real data. Every test is limited to
+ * its own Plaid items (onlyPlaidItemIds) and its own advisory lock key, so
+ * it can't touch other test files' rows or block them.
+ */
+import { randomInt } from 'node:crypto'
+import { eq, inArray, like } from 'drizzle-orm'
+import { PlaidError } from 'plaid'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest'
+import { sendDiscordAlert } from '../src/alerts/discord.js'
+import { createDb, type Database } from '../src/db/client.js'
+import {
+  accounts,
+  balanceSnapshots,
+  categories,
+  institutions,
+  plaidItems,
+  transactions,
+} from '../src/db/schema.js'
+import { runSyncAll, type SyncAllOptions } from '../src/jobs/syncAll.js'
+import type { PlaidSyncClient } from '../src/plaid/client.js'
+import { createTokenCrypto } from '../src/security/tokenCrypto.js'
+import { setupTestDb } from './testDb.js'
+
+// Obviously fake key and data.
+const FAKE_KEY = Buffer.from('fake-test-key-do-not-use-0000000', 'utf8')
+const fakeCrypto = createTokenCrypto(FAKE_KEY)
+
+const runId = crypto.randomUUID().slice(0, 8)
+const instPrefix = `Acme Fake Bank ${runId}`
+const itemPrefix = `fake-sa-item-${runId}`
+const acctPrefix = `fake-sa-acct-${runId}`
+const txPrefix = `fake-sa-tx-${runId}`
+const MERCHANT = `Fake Merchant ${runId}`
+const PAYEE = `FAKE PAYEE ${runId}`
+const RAW_MESSAGE = `raw-error-message-${runId}`
+const PRIMARY = `FAKEPRIMARY${runId.toUpperCase()}`
+const WEBHOOK = `https://discord.com/api/webhooks/000/fake-webhook-token-${runId}`
+const AMOUNT = 1234.56
+const TODAY = new Date(2026, 5, 15, 12, 0, 0)
+
+const tokenFor = (n: string) => `access-fake-${runId}-${n}`
+const itemIdFor = (n: string) => `${itemPrefix}-${n}`
+
+let db: Database
+let pool: Awaited<ReturnType<typeof setupTestDb>>['pool']
+let output: string[]
+let alerts: string[]
+let fetchCalls: number
+
+/** Mimics the SDK's HTTP errors: status, a body with error_code, and a secret message. */
+function httpError(statusCode: number, code: string) {
+  return new PlaidError({
+    message: RAW_MESSAGE,
+    statusCode,
+    body: { error_code: code, error_message: RAW_MESSAGE },
+  })
+}
+
+type Behavior =
+  'ok' | 'login' | 'down' | 'flaky' | 'network' | 'rate-limited-once'
+
+/** Fake Plaid: behavior per token; counts accounts/get calls per token. */
+function fakePlaid(behaviors: Record<string, Behavior>) {
+  const calls: Record<string, number> = {}
+  const client = {
+    accounts: {
+      get: async ({ access_token }: { access_token: string }) => {
+        const n = (calls[access_token] = (calls[access_token] ?? 0) + 1)
+        const behavior = behaviors[access_token]
+        if (!behavior) throw new Error('unexpected token in fake')
+        if (behavior === 'login') throw httpError(400, 'ITEM_LOGIN_REQUIRED')
+        if (behavior === 'down') throw httpError(503, 'INTERNAL_SERVER_ERROR')
+        if (behavior === 'flaky' && n <= 2) {
+          throw httpError(500, 'INTERNAL_SERVER_ERROR')
+        }
+        if (behavior === 'network' && n === 1) {
+          throw new PlaidError({ message: RAW_MESSAGE, cause: new Error('x') })
+        }
+        if (behavior === 'rate-limited-once' && n === 1) {
+          throw httpError(429, 'RATE_LIMIT_EXCEEDED')
+        }
+        const suffix = access_token.slice(-1)
+        return {
+          accounts: [
+            {
+              account_id: `${acctPrefix}-${suffix}`,
+              name: `Fake checking ${suffix}`,
+              mask: '0001',
+              type: 'depository',
+              subtype: 'checking',
+              balances: { current: AMOUNT, available: null },
+            },
+          ],
+          item: { products: ['transactions'], billed_products: [] },
+        }
+      },
+    },
+    transactions: {
+      sync: async ({ access_token }: { access_token: string }) => {
+        const suffix = access_token.slice(-1)
+        return {
+          added: [
+            {
+              transaction_id: `${txPrefix}-${suffix}`,
+              account_id: `${acctPrefix}-${suffix}`,
+              amount: AMOUNT,
+              date: '2026-06-01',
+              name: PAYEE,
+              merchant_name: MERCHANT,
+              pending: false,
+              personal_finance_category: {
+                primary: PRIMARY,
+                detailed: `${PRIMARY}_OTHER`,
+              },
+            },
+          ],
+          modified: [],
+          removed: [],
+          next_cursor: `cursor-${runId}`,
+          has_more: false,
+        }
+      },
+    },
+    investments: {},
+  }
+  return { client: client as unknown as PlaidSyncClient, calls }
+}
+
+async function makeItem(
+  n: string,
+  status: 'active' | 'login_required' | 'error' = 'active',
+) {
+  const [inst] = await db
+    .insert(institutions)
+    .values({ name: `${instPrefix} ${n}`, source: 'plaid' })
+    .returning({ id: institutions.id })
+  if (!inst) throw new Error('institution insert failed')
+  await db.insert(plaidItems).values({
+    institutionId: inst.id,
+    plaidItemId: itemIdFor(n),
+    status,
+    accessTokenEncrypted: fakeCrypto.encryptToken(tokenFor(n), itemIdFor(n)),
+  })
+}
+
+const fakeFetch: typeof fetch = async (_url, init) => {
+  fetchCalls++
+  const body = JSON.parse(String(init?.body)) as { content: string }
+  alerts.push(body.content)
+  return new Response(null, { status: 204 })
+}
+
+const sleeps: number[] = []
+
+function run(
+  plaid: PlaidSyncClient,
+  items: string[],
+  extra: Partial<SyncAllOptions> = {},
+) {
+  return runSyncAll({
+    db,
+    pool,
+    plaid,
+    decrypt: fakeCrypto.decryptToken,
+    log: (line) => output.push(line),
+    alert: (message) =>
+      sendDiscordAlert(WEBHOOK, message, { fetch: fakeFetch }),
+    retry: {
+      baseDelayMs: 100,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      },
+    },
+    lockKey: randomInt(1, 2 ** 40),
+    now: () => TODAY,
+    onlyPlaidItemIds: items.map(itemIdFor),
+    ...extra,
+  })
+}
+
+async function cleanup() {
+  const insts = await db
+    .select({ id: institutions.id })
+    .from(institutions)
+    .where(like(institutions.name, `${instPrefix}%`))
+  const ids = insts.map((i) => i.id)
+  if (ids.length > 0) {
+    const accts = await db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(inArray(accounts.institutionId, ids))
+    const acctIds = accts.map((a) => a.id)
+    if (acctIds.length > 0) {
+      await db
+        .delete(transactions)
+        .where(inArray(transactions.accountId, acctIds))
+      await db
+        .delete(balanceSnapshots)
+        .where(inArray(balanceSnapshots.accountId, acctIds))
+      await db.delete(accounts).where(inArray(accounts.id, acctIds))
+    }
+    await db.delete(plaidItems).where(inArray(plaidItems.institutionId, ids))
+    await db.delete(institutions).where(inArray(institutions.id, ids))
+  }
+  await db.delete(categories).where(like(categories.name, `${PRIMARY}_%`))
+  await db.delete(categories).where(eq(categories.name, PRIMARY))
+}
+
+const statusOf = async (n: string) =>
+  (
+    await db
+      .select({ status: plaidItems.status })
+      .from(plaidItems)
+      .where(eq(plaidItems.plaidItemId, itemIdFor(n)))
+  )[0]?.status
+
+beforeAll(async () => {
+  const testDb = await setupTestDb()
+  db = testDb.db
+  pool = testDb.pool
+})
+
+beforeEach(async () => {
+  output = []
+  alerts = []
+  fetchCalls = 0
+  sleeps.length = 0
+  await cleanup()
+})
+
+afterEach(() => {
+  // Nothing identifying or financial in the output or any alert.
+  const text = [...output, ...alerts].join('\n')
+  for (const secret of [
+    instPrefix,
+    'Acme Fake Bank',
+    'access-fake',
+    itemPrefix,
+    acctPrefix,
+    txPrefix,
+    MERCHANT,
+    PAYEE,
+    RAW_MESSAGE,
+    PRIMARY,
+    WEBHOOK,
+    'fake-webhook-token',
+    'v1:',
+    'cursor-',
+  ]) {
+    expect(text).not.toContain(secret)
+  }
+  // No money amounts (digits with a decimal part).
+  expect(text).not.toMatch(/\d\.\d/)
+})
+
+afterAll(async () => {
+  if (db) await cleanup()
+  await pool?.end()
+})
+
+describe('sync:all exit codes', () => {
+  it('0 when every institution syncs; classifies; sends no alert', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'ok',
+    })
+    const result = await run(client, ['1', '2'])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.sync?.items).toBe(2)
+    expect(result.classify?.categorizedFromPlaid).toBe(2)
+    expect(fetchCalls).toBe(0)
+    expect(output).toHaveLength(3)
+    expect(output[0]).toMatch(
+      /^Sync: 2\/2 active institutions synced, 0 failed, 0 retries;/,
+    )
+    expect(output[1]).toMatch(/^Classify: 2 transactions updated/)
+    expect(output[2]).toBe('Exit 0: success')
+  })
+
+  it('1 when some institutions fail; still classifies; one generic alert', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client, calls } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'login',
+    })
+    const result = await run(client, ['1', '2'])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.classify).toBeDefined()
+    expect(await statusOf('2')).toBe('login_required')
+    // Permanent code: no retry.
+    expect(calls[tokenFor('2')]).toBe(1)
+    expect(alerts).toEqual([
+      'Finance sync finished with 1 of 2 institutions failing. 1 institution(s) need re-login.',
+    ])
+    expect(output).toContain('Alert: sent')
+    expect(output.at(-1)).toBe(
+      'Exit 1: partial failure (some institutions or steps failed)',
+    )
+  })
+
+  it('1 when an item already needs re-login, without calling Plaid for it', async () => {
+    await makeItem('1')
+    await makeItem('2', 'login_required')
+    const { client, calls } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    const result = await run(client, ['1', '2'])
+
+    expect(result.exitCode).toBe(1)
+    expect(result).toMatchObject({ failing: 1, total: 2, loginRequired: 1 })
+    expect(calls[tokenFor('2')]).toBeUndefined()
+    expect(alerts).toEqual([
+      'Finance sync finished with 1 of 2 institutions failing. 1 institution(s) need re-login.',
+    ])
+  })
+
+  it('2 when no institution syncs; classify is skipped', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'down',
+      [tokenFor('2')]: 'login',
+    })
+    const result = await run(client, ['1', '2'])
+
+    expect(result.exitCode).toBe(2)
+    expect(result.classify).toBeUndefined()
+    expect(output).toContain('Classify: skipped (no institution synced)')
+    expect(alerts).toEqual([
+      'Finance sync finished with 2 of 2 institutions failing. 1 institution(s) need re-login. Classification was skipped.',
+    ])
+    expect(output.at(-1)).toMatch(/^Exit 2: hard failure/)
+  })
+
+  it('2 when every item already needs attention (nothing could run)', async () => {
+    await makeItem('1', 'error')
+    const { client, calls } = fakePlaid({})
+    const result = await run(client, ['1'])
+    expect(result.exitCode).toBe(2)
+    expect(result.classify).toBeUndefined()
+    expect(calls).toEqual({})
+  })
+
+  it('2 when the database is unreachable; Plaid is never called', async () => {
+    const dead = createDb('postgres://fake:fake@127.0.0.1:1/fake', {
+      connectionTimeoutMillis: 2000,
+    })
+    dead.pool.on('error', () => {})
+    const { client, calls } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    try {
+      const result = await run(client, ['1'], { db: dead.db, pool: dead.pool })
+      expect(result.exitCode).toBe(2)
+      expect(result.sync).toBeUndefined()
+      expect(result.classify).toBeUndefined()
+      expect(calls).toEqual({})
+      expect(output[0]).toBe('Database: unreachable; sync and classify skipped')
+      expect(alerts).toEqual([
+        'Finance sync failed: the database could not be reached. Nothing was synced.',
+      ])
+    } finally {
+      await dead.pool.end()
+    }
+  })
+
+  it('0 with no Plaid items at all (classification still runs)', async () => {
+    const { client } = fakePlaid({})
+    const result = await run(client, [])
+    expect(result.exitCode).toBe(0)
+    expect(output).toEqual([
+      'Sync: no Plaid items to sync',
+      'Classify: no accounts in scope',
+      'Exit 0: success',
+    ])
+  })
+})
+
+describe('sync:all alerts', () => {
+  it('a failed alert is reported generically and never changes the exit code', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'login',
+    })
+    const result = await run(client, ['1', '2'], {
+      alert: (message) =>
+        sendDiscordAlert(WEBHOOK, message, {
+          fetch: async () => {
+            throw new Error(`fetch failed for ${WEBHOOK}`)
+          },
+        }),
+    })
+    expect(result.exitCode).toBe(1)
+    expect(output).toContain('Alert: could not be sent (details hidden)')
+  })
+
+  it('a non-2xx response counts as not sent', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'down',
+    })
+    const result = await run(client, ['1', '2'], {
+      alert: (message) =>
+        sendDiscordAlert(WEBHOOK, message, {
+          fetch: async () => new Response('nope', { status: 500 }),
+        }),
+    })
+    expect(result.exitCode).toBe(1)
+    expect(output).toContain('Alert: could not be sent (details hidden)')
+  })
+
+  it('reports a missing webhook without failing', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'login',
+    })
+    const result = await run(client, ['1', '2'], { alert: undefined })
+    expect(result.exitCode).toBe(1)
+    expect(output).toContain('Alert: not configured')
+  })
+})
+
+describe('sync:all retries', () => {
+  it('retries transient 5xx up to 2 times with backoff, then succeeds', async () => {
+    await makeItem('1')
+    const { client, calls } = fakePlaid({ [tokenFor('1')]: 'flaky' })
+    const result = await run(client, ['1'])
+    expect(result.exitCode).toBe(0)
+    expect(calls[tokenFor('1')]).toBe(3)
+    expect(result.retries).toBe(2)
+    expect(sleeps).toEqual([100, 200])
+    expect(output[0]).toMatch(
+      /1\/1 active institutions synced, 0 failed, 2 retries/,
+    )
+  })
+
+  it('retries 429 and network errors', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client, calls } = fakePlaid({
+      [tokenFor('1')]: 'rate-limited-once',
+      [tokenFor('2')]: 'network',
+    })
+    const result = await run(client, ['1', '2'])
+    expect(result.exitCode).toBe(0)
+    expect(calls[tokenFor('1')]).toBe(2)
+    expect(calls[tokenFor('2')]).toBe(2)
+  })
+
+  it('gives up after 2 retries', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client, calls } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'down',
+    })
+    const result = await run(client, ['1', '2'])
+    expect(result.exitCode).toBe(1)
+    expect(calls[tokenFor('2')]).toBe(3)
+    // A 5xx is not a reason to mark the item.
+    expect(await statusOf('2')).toBe('active')
+  })
+
+  it('never retries ITEM_LOGIN_REQUIRED', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client, calls } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'login',
+    })
+    const result = await run(client, ['1', '2'])
+    expect(calls[tokenFor('2')]).toBe(1)
+    expect(result.retries).toBe(0)
+    expect(sleeps).toEqual([])
+  })
+})
+
+describe('sync:all lock', () => {
+  it('exits 0 without doing anything while another run holds the lock', async () => {
+    await makeItem('1')
+    const lockKey = randomInt(1, 2 ** 40)
+    const holder = await pool.connect()
+    try {
+      await holder.query('select pg_advisory_lock($1::bigint)', [lockKey])
+      const { client, calls } = fakePlaid({ [tokenFor('1')]: 'ok' })
+      const result = await run(client, ['1'], { lockKey })
+      expect(result.exitCode).toBe(0)
+      expect(result.skippedLocked).toBe(true)
+      expect(calls).toEqual({})
+      expect(fetchCalls).toBe(0)
+      expect(output).toEqual([
+        'Another sync:all run is in progress; this run did nothing',
+        'Exit 0: skipped (another run holds the lock)',
+      ])
+    } finally {
+      await holder.query('select pg_advisory_unlock($1::bigint)', [lockKey])
+      holder.release()
+    }
+  })
+
+  it('lets only one of two concurrent runs work', async () => {
+    await makeItem('1')
+    const lockKey = randomInt(1, 2 ** 40)
+    const { client, calls } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    const results = await Promise.all([
+      run(client, ['1'], { lockKey }),
+      run(client, ['1'], { lockKey }),
+    ])
+    const skipped = results.filter((r) => r.skippedLocked)
+    // Usually one skips. If the first finished before the second started,
+    // both ran, one after the other; never at the same time.
+    expect(skipped.length + calls[tokenFor('1')]!).toBe(2)
+    expect(results.every((r) => r.exitCode === 0)).toBe(true)
+  })
+
+  it('releases the lock when the run ends', async () => {
+    await makeItem('1')
+    const lockKey = randomInt(1, 2 ** 40)
+    const { client } = fakePlaid({ [tokenFor('1')]: 'down' })
+    await run(client, ['1'], { lockKey })
+    const other = await pool.connect()
+    try {
+      const res = await other.query<{ locked: boolean }>(
+        'select pg_try_advisory_lock($1::bigint) as locked',
+        [lockKey],
+      )
+      expect(res.rows[0]?.locked).toBe(true)
+      await other.query('select pg_advisory_unlock($1::bigint)', [lockKey])
+    } finally {
+      other.release()
+    }
+  })
+})
