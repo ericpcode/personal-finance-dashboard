@@ -24,26 +24,28 @@ A single failed backup is P2. It becomes P1 only through `backup_stale` (no succ
 
 "Raised by" says what sends it. `alerts:check-stale` is the staleness check (see below).
 
-| Id                             | Severity | Raised by            | Trigger                                                                                                                              | What to do                                                                                |
-| ------------------------------ | -------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `backup_stale`                 | P1       | `alerts:check-stale` | No successful database or tokens backup in more than 14 days (from the timestamps in the backup file names)                          | Run `npm run backup:db` and `npm run backup:tokens`, then check the scheduled backup task |
-| `sync_total_failure`           | P1       | `sync:all`           | Exit 2 for any reason except an unreachable database: bad configuration, the sync could not start, or no institution could be synced | Run `npm run sync:plaid` by hand to see which step fails; check the configuration         |
-| `database_unreachable`         | P1       | `sync:all`           | `sync:all` could not connect to the database (exit 2)                                                                                | Check that the database is up and `DATABASE_URL` is right                                 |
-| `backup_db_failed`             | P2       | `backup:db`          | The database backup failed for any reason, including a crash before any work started                                                 | Run `npm run backup:db` by hand to see the error; Docker must be running                  |
-| `backup_tokens_failed`         | P2       | `backup:tokens`      | The token backup failed for any reason                                                                                               | Run `npm run backup:tokens` by hand                                                       |
-| `sync_partial_failure`         | P2       | `sync:all`           | At least one institution failed to sync in this run                                                                                  | Run `npm run sync:plaid` by hand to see which                                             |
-| `plaid_item_needs_attention`   | P2       | `sync:all`           | One or more items are in `login_required` or `error` status                                                                          | Re-link the institution. It alerts every run until fixed                                  |
-| `sync_stale`                   | P2       | `alerts:check-stale` | No successful sync in over 36 hours                                                                                                  | Check the scheduled task; run `npm run sync:all` by hand                                  |
-| `classify_errors`              | P2       | `sync:all`           | Classification failed, or invalid rules were skipped                                                                                 | Run `npm run classify:run` by hand; check the rules in the database                       |
-| `sync_succeeded_after_retries` | P3       | `sync:all`           | Every institution synced, but only after retries                                                                                     | Nothing, unless it keeps happening                                                        |
-| `storage_nearing_limit`        | P3       | `alerts:check-stale` | Database size is at 80% or more of `STORAGE_LIMIT_MB`                                                                                | Check storage in the Neon console                                                         |
-| `plaid_item_limit_near`        | P3       | `alerts:check-stale` | Linked items are at 80% or more of `PLAID_ITEM_LIMIT`                                                                                | Check your Plaid plan before linking more                                                 |
-| `run_summary`                  | P4       | `sync:all`           | After a run that got as far as classifying, if `ALERT_SEND_SUMMARY=true`                                                             | Nothing: counts only                                                                      |
+| Id                              | Severity | Raised by            | Trigger                                                                                                                              | What to do                                                                                |
+| ------------------------------- | -------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `backup_stale`                  | P1       | `alerts:check-stale` | No successful database or tokens backup in more than 14 days (from the timestamps in the backup file names)                          | Run `npm run backup:db` and `npm run backup:tokens`, then check the scheduled backup task |
+| `sync_total_failure`            | P1       | `sync:all`           | Exit 2 for any reason except an unreachable database: bad configuration, the sync could not start, or no institution could be synced | Run `npm run sync:plaid` by hand to see which step fails; check the configuration         |
+| `database_unreachable`          | P1       | `sync:all`           | `sync:all` could not connect to the database (exit 2)                                                                                | Check that the database is up and `DATABASE_URL` is right                                 |
+| `backup_db_failed`              | P2       | `backup:db`          | The database backup failed for any reason, including a crash before any work started                                                 | Run `npm run backup:db` by hand to see the error; Docker must be running                  |
+| `backup_tokens_failed`          | P2       | `backup:tokens`      | The token backup failed for any reason                                                                                               | Run `npm run backup:tokens` by hand                                                       |
+| `sync_partial_failure`          | P2       | `sync:all`           | At least one institution failed to sync in this run                                                                                  | Run `npm run sync:plaid` by hand to see which                                             |
+| `plaid_item_needs_attention`    | P2       | `sync:all`           | One or more items are in `login_required` or `error` status                                                                          | Re-link the institution. It alerts every run until fixed                                  |
+| `plaid_investments_unavailable` | P2       | `sync:all`           | An institution's investments call failed with `ADDITIONAL_CONSENT_REQUIRED` or a persistent item error (see below)                   |
+| `sync_stale`                    | P2       | `alerts:check-stale` | No successful sync in over 36 hours                                                                                                  | Check the scheduled task; run `npm run sync:all` by hand                                  |
+| `classify_errors`               | P2       | `sync:all`           | Classification failed, or invalid rules were skipped                                                                                 | Run `npm run classify:run` by hand; check the rules in the database                       |
+| `sync_succeeded_after_retries`  | P3       | `sync:all`           | Every institution synced, but only after retries                                                                                     | Nothing, unless it keeps happening                                                        |
+| `storage_nearing_limit`         | P3       | `alerts:check-stale` | Database size is at 80% or more of `STORAGE_LIMIT_MB`                                                                                | Check storage in the Neon console                                                         |
+| `plaid_item_limit_near`         | P3       | `alerts:check-stale` | Linked items are at 80% or more of `PLAID_ITEM_LIMIT`                                                                                | Check your Plaid plan before linking more                                                 |
+| `run_summary`                   | P4       | `sync:all`           | After a run that got as far as classifying, if `ALERT_SEND_SUMMARY=true`                                                             | Nothing: counts only                                                                      |
 
 How `sync:all` picks alerts (exit codes are unchanged, see [DATABASE.md](DATABASE.md#10-scheduled-sync)):
 
 - Database unreachable: `database_unreachable`.
 - Exit 2 otherwise: `sync_total_failure`, plus `plaid_item_needs_attention` if any item needs attention.
+- Investments needing the owner: `plaid_investments_unavailable` (alongside whatever else applies, including `sync_total_failure`), see below.
 - Exit 1 or 0: `sync_partial_failure` if an institution failed in this run; `plaid_item_needs_attention` if items are stuck (so one stuck login does not also raise a partial failure); `classify_errors` if classification failed or skipped invalid rules; `sync_succeeded_after_retries` if everything synced but needed retries; then `run_summary`.
 
 ## What a message looks like
@@ -95,6 +97,35 @@ npm --prefix be run alerts:test -- --id backup_stale --send
 ```
 
 Without `--send` it only prints the alert, and never the webhook. With `--send` it posts one message, marked "This is a test message", to the webhook for that severity (P1 uses `DISCORD_WEBHOOK_URL_P1` and pings you if `DISCORD_P1_MENTION` is set). `--severity` picks the first alert of that severity; `--id` picks an exact one. Exit codes: 0 done (or sent), 1 the send failed, 2 bad usage or no valid webhook for `--send`.
+
+## Investments alert
+
+`plaid_investments_unavailable` is raised once per run (counts only: institutions affected and total) when an institution's holdings or trades call fails with one of:
+
+- `ADDITIONAL_CONSENT_REQUIRED`: Plaid needs more consent for investments.
+- A persistent item error: `INVALID_ACCESS_TOKEN`, `ITEM_NOT_FOUND`, `ACCESS_NOT_GRANTED`, `NO_ACCOUNTS`, or `USER_PERMISSION_REVOKED`. These are the codes that set an item to `error`.
+
+Both need the owner to act, and they do not clear on their own, so the alert repeats on every run until fixed (like the other P1 and P2 alerts). The alert never carries the code or an institution name. To see the code, run `npm run sync:plaid -- --only investments`, or read the `Investments item N of M: holdings failed (CODE)` line in the sync output.
+
+**These codes do not alert, on purpose:** `PRODUCTS_NOT_SUPPORTED`, `NO_INVESTMENT_ACCOUNTS`, and `PRODUCT_NOT_READY`. They are normal for banks that have no investment accounts, or whose investments are not ready yet, so alerting on them would fire every day for institutions that are working as intended. They are printed (`holdings skipped (CODE)`) and are not failures. The rule is stateless (it does not remember earlier runs), so there is no "skipped for N days" alert; a persistent `PRODUCT_NOT_READY` is visible in the output only. An empty response with no error is also not alerted: it is legitimate for an account with no positions.
+
+### Investments diagnostic
+
+`sync:plaid` and `sync:all` print counts-only lines for every institution (in `sync:all` too, because they name nothing), to tell "Plaid returned nothing" from "the sync dropped it". An institution is identified by its position in the run, and an account by its position in the institution's list plus Plaid's account type and subtype, never by name, last four, id, or institution name:
+
+```text
+Investments item 1 of 3: not requested (NOT_IN_PRODUCTS)
+Investments item 2 of 3: securities returned 14
+Investments item 2 of 3, account 2 of 4 (investment/brokerage): holdings returned 0, mapped 0, dropped 0; securities 0; trades returned 0, mapped 0, dropped 0; replaced 5 stored rows with 0
+Investments item 2 of 3, account 3 of 4 (investment/401k): holdings returned 5, mapped 4, dropped 1 (no_quantity 1); securities 5; trades returned 9, mapped 9, dropped 0
+Investments item 2 of 3, account 4 of 4 (investment/ira): not in holdings response; trades returned 0, mapped 0, dropped 0
+Investments item 3 of 3: holdings failed (ADDITIONAL_CONSENT_REQUIRED)
+```
+
+- **Drop reasons** are a closed list: holdings `no_quantity` (Plaid gave no quantity), `account_not_listed` (the holding names an account the response never described), `account_skipped` (the account was described but could not be used); trades `no_amount` and `account_skipped`.
+- **`not in holdings response`**: the account is in the institution's account list, but Plaid's holdings response did not list it at all.
+- **`replaced N stored rows with 0`**: today's stored rows for the account were replaced by nothing, because Plaid returned no holdings for it in this run. Each run replaces the account's rows for today, so this is how a closed position (or an empty or partial response from Plaid) shows up. The behavior is unchanged; the line only reports it.
+- **Error codes** are Plaid's `error_code` (checked to be capital letters and underscores), printed for a failed or skipped call. Messages are never printed.
 
 ## Staleness check
 

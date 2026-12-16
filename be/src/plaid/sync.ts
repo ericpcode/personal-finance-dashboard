@@ -30,12 +30,18 @@ import { localDate } from './dates.js'
 import {
   ERROR_STATUS_CODES,
   errorCode,
+  INVESTMENTS_ALERT_CODES,
   LocalSyncError,
   MUTATION_CODE,
   PlaidSyncError,
   SKIP_PRODUCT_CODES,
 } from './errors.js'
 import { syncHoldings, syncTrades } from './investments.js'
+import {
+  createDiag,
+  formatDiagnostics,
+  seedAccounts,
+} from './investmentsDiagnostics.js'
 import {
   balanceAmount,
   mapTransaction,
@@ -62,6 +68,12 @@ export interface SyncOptions {
   timeZone?: string
   /** Receives safe output lines only. */
   log: (line: string) => void
+  /**
+   * Where the investments diagnostic lines go (counts, account types, and
+   * positions only: they never name an institution or account). Defaults to
+   * `log`. sync:all passes its own, because it hides `log`.
+   */
+  logDiagnostics?: (line: string) => void
 }
 
 export type SyncProduct = 'transactions' | 'investments'
@@ -77,6 +89,11 @@ export interface ItemCounts {
   /** Accounts created from an investments response, and ones skipped. */
   accountsCreated: number
   accountsSkipped: number
+  /**
+   * 1 if this item's investments call failed with a code that needs the
+   * owner (consent or re-link), else 0. Summed across items.
+   */
+  investmentsAffected: number
 }
 
 // Re-exported for the CLI and tests.
@@ -340,6 +357,8 @@ interface ItemResult {
   parts: string[]
   /** Codes of products that failed (skips are not failures). */
   failures: string[]
+  /** Investments diagnostic lines (see investmentsDiagnostics.ts). */
+  diagnostics: string[]
 }
 
 const INVESTMENT_PLAID_TYPES = new Set(['investment', 'brokerage'])
@@ -349,6 +368,7 @@ async function syncItem(
   item: ItemRow,
   today: string,
   now: Date,
+  position: { n: number; of: number },
 ): Promise<ItemResult> {
   const { plaid, db, decrypt, only } = options
   const accessToken = decrypt(item.accessTokenEncrypted, item.plaidItemId)
@@ -367,24 +387,35 @@ async function syncItem(
     tradesUpdated: 0,
     accountsCreated: 0,
     accountsSkipped: 0,
+    investmentsAffected: 0,
   }
   const parts = [`${counts.accounts} accounts upserted`]
   const failures: string[] = []
+  const diag = createDiag()
+  seedAccounts(diag, response.accounts)
 
   /** Run one product; its failure or skip never stops the next product. */
   async function product(
-    label: string,
+    label: 'transactions' | 'holdings' | 'trades',
     run: () => Promise<string>,
   ): Promise<void> {
     try {
       parts.push(await run())
+      if (label !== 'transactions') diag[label] = { kind: 'ok' }
     } catch (error) {
       const code = errorCode(error)
-      if (SKIP_PRODUCT_CODES.has(code)) {
+      const skip = SKIP_PRODUCT_CODES.has(code)
+      if (skip) {
         parts.push(`${label} skipped (${code})`)
       } else {
         parts.push(`${label} failed (${code})`)
         failures.push(code)
+      }
+      if (label !== 'transactions') {
+        diag[label] = { kind: skip ? 'skipped' : 'failed', code }
+        if (!skip && INVESTMENTS_ALERT_CODES.has(code)) {
+          counts.investmentsAffected = 1
+        }
       }
     }
   }
@@ -427,7 +458,8 @@ async function syncItem(
     for (const k of r.skipped) skipped.set(k.key, k)
   }
 
-  if (only !== 'transactions' && products.includes('investments')) {
+  diag.requested = products.includes('investments')
+  if (only !== 'transactions' && diag.requested) {
     await product('holdings', async () => {
       const h = await syncHoldings({
         plaid,
@@ -436,6 +468,7 @@ async function syncItem(
         item: itemRef,
         accountIds: investmentAccountIds,
         today,
+        diag,
       })
       counts.holdings = h.written
       for (const [k, v] of h.resolved) investmentAccountIds.set(k, v)
@@ -451,6 +484,7 @@ async function syncItem(
         accountIds: investmentAccountIds,
         now,
         timeZone: options.timeZone,
+        diag,
       })
       counts.tradesAdded = t.added
       counts.tradesUpdated = t.updated
@@ -474,7 +508,13 @@ async function syncItem(
     )
   }
 
-  return { counts, parts, failures }
+  return {
+    counts,
+    parts,
+    failures,
+    diagnostics:
+      only === 'transactions' ? [] : formatDiagnostics(diag, position),
+  }
 }
 
 async function setStatus(
@@ -525,11 +565,16 @@ export async function syncPlaid(options: SyncOptions): Promise<SyncSummary> {
     tradesUpdated: 0,
     accountsCreated: 0,
     accountsSkipped: 0,
+    investmentsAffected: 0,
   }
 
-  for (const item of items) {
+  const logDiagnostics = options.logDiagnostics ?? log
+  for (const [index, item] of items.entries()) {
     try {
-      const r = await syncItem(options, item, today, now)
+      const r = await syncItem(options, item, today, now, {
+        n: index + 1,
+        of: items.length,
+      })
       for (const k of Object.keys(r.counts) as (keyof ItemCounts)[]) {
         total[k] += r.counts[k]
       }
@@ -538,6 +583,7 @@ export async function syncPlaid(options: SyncOptions): Promise<SyncSummary> {
         await applyFailureStatus(db, item.id, r.failures)
       }
       log(`${item.institutionName}: ${r.parts.join(', ')}`)
+      for (const line of r.diagnostics) logDiagnostics(line)
     } catch (error) {
       total.failed++
       const code = errorCode(error)

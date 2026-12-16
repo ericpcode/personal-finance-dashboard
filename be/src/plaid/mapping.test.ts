@@ -5,6 +5,7 @@ import {
   lastFour,
   mapAccountType,
   mapHoldings,
+  mapHoldingsDetailed,
   mapTradeType,
   mapTransaction,
   plaidNumberToCents,
@@ -203,5 +204,46 @@ describe('plaidNumberToDecimal8 and mapHoldings', () => {
       price: null,
       marketValue: null,
     })
+  })
+})
+
+describe('mapHoldingsDetailed', () => {
+  const hold = (account: string, id: string, q: number | null) =>
+    ({
+      account_id: account,
+      security_id: id,
+      quantity: q,
+      cost_basis: null,
+      institution_price: null,
+      institution_value: null,
+    }) as never
+  const sec = (id: string) =>
+    ({
+      security_id: id,
+      ticker_symbol: id.toUpperCase(),
+      name: null,
+      type: null,
+    }) as never
+
+  it('counts holdings with no quantity per account, and maps the rest as mapHoldings does', () => {
+    const holdings = [
+      hold('a1', 's1', 1),
+      hold('a1', 's2', null),
+      hold('a1', 's3', undefined as never),
+      hold('a2', 's1', null),
+      hold('a2', 's2', 4),
+    ]
+    const securities = [sec('s1'), sec('s2'), sec('s3')]
+    const detailed = mapHoldingsDetailed(holdings, securities)
+    expect(detailed.mapped).toEqual(mapHoldings(holdings, securities))
+    expect(detailed.mapped).toHaveLength(2)
+    expect(Object.fromEntries(detailed.noQuantity)).toEqual({ a1: 2, a2: 1 })
+  })
+
+  it('has nothing to count when every holding has a quantity', () => {
+    const out = mapHoldingsDetailed([hold('a', 's1', 0)], [sec('s1')])
+    // Zero is a quantity: it is kept.
+    expect(out.mapped).toHaveLength(1)
+    expect(out.noQuantity.size).toBe(0)
   })
 })

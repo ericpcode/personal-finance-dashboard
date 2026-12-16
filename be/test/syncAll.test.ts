@@ -86,8 +86,24 @@ function httpError(statusCode: number, code: string) {
   })
 }
 
+/** Behaviors starting with "inv-" make /investments/holdings/get fail. */
+const INVESTMENTS_ERRORS: Record<string, string> = {
+  'inv-consent': 'ADDITIONAL_CONSENT_REQUIRED',
+  'inv-denied': 'ACCESS_NOT_GRANTED',
+  'inv-not-supported': 'PRODUCTS_NOT_SUPPORTED',
+  'inv-no-accounts': 'NO_INVESTMENT_ACCOUNTS',
+  'inv-not-ready': 'PRODUCT_NOT_READY',
+  'inv-server': 'INTERNAL_SERVER_ERROR',
+}
+
 type Behavior =
-  'ok' | 'login' | 'down' | 'flaky' | 'network' | 'rate-limited-once'
+  | 'ok'
+  | 'login'
+  | 'down'
+  | 'flaky'
+  | 'network'
+  | 'rate-limited-once'
+  | keyof typeof INVESTMENTS_ERRORS
 
 /** Fake Plaid: behavior per token; counts accounts/get calls per token. */
 function fakePlaid(behaviors: Record<string, Behavior>) {
@@ -121,7 +137,12 @@ function fakePlaid(behaviors: Record<string, Behavior>) {
               balances: { current: AMOUNT, available: null },
             },
           ],
-          item: { products: ['transactions'], billed_products: [] },
+          item: {
+            products: behavior.startsWith('inv-')
+              ? ['transactions', 'investments']
+              : ['transactions'],
+            billed_products: [],
+          },
         }
       },
     },
@@ -151,7 +172,14 @@ function fakePlaid(behaviors: Record<string, Behavior>) {
         }
       },
     },
-    investments: {},
+    investments: {
+      getHoldings: async ({ access_token }: { access_token: string }) => {
+        const behavior = behaviors[access_token] ?? 'ok'
+        const code = INVESTMENTS_ERRORS[behavior]
+        if (!code) throw new Error('unexpected investments call in fake')
+        throw httpError(400, code)
+      },
+    },
   }
   return { client: client as unknown as PlaidSyncClient, calls }
 }
@@ -314,12 +342,19 @@ describe('sync:all exit codes', () => {
     expect(result.sync?.items).toBe(2)
     expect(result.classify?.categorizedFromPlaid).toBe(2)
     expect(fetchCalls).toBe(0)
-    expect(output).toHaveLength(3)
-    expect(output[0]).toMatch(
+    expect(output).toHaveLength(5)
+    // The investments diagnostic names nothing: positions only.
+    expect(output[0]).toBe(
+      'Investments item 1 of 2: not requested (NOT_IN_PRODUCTS)',
+    )
+    expect(output[1]).toBe(
+      'Investments item 2 of 2: not requested (NOT_IN_PRODUCTS)',
+    )
+    expect(output[2]).toMatch(
       /^Sync: 2\/2 active institutions synced, 0 failed, 0 retries;/,
     )
-    expect(output[1]).toMatch(/^Classify: 2 transactions updated/)
-    expect(output[2]).toBe('Exit 0: success')
+    expect(output[3]).toMatch(/^Classify: 2 transactions updated/)
+    expect(output[4]).toBe('Exit 0: success')
   })
 
   it('1 when some institutions fail; still classifies; one generic alert', async () => {
@@ -347,6 +382,95 @@ describe('sync:all exit codes', () => {
     expect(output.at(-1)).toBe(
       'Exit 1: partial failure (some institutions or steps failed)',
     )
+  })
+
+  it('shows the investments diagnostic with only positions and codes', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'inv-consent',
+    })
+    await run(client, ['1', '2'])
+    const lines = output.filter((l) => l.startsWith('Investments item'))
+    expect(lines).toEqual([
+      'Investments item 1 of 2: not requested (NOT_IN_PRODUCTS)',
+      'Investments item 2 of 2: holdings failed (ADDITIONAL_CONSENT_REQUIRED)',
+    ])
+    // Still no institution names in sync:all's output.
+    expect(output.join('\n')).not.toContain(instPrefix)
+  })
+
+  it('raises one P2 alert when investments need consent', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'inv-consent',
+    })
+    const result = await run(client, ['1', '2'])
+    expect(result.exitCode).toBe(1)
+    expect(result.sync?.investmentsAffected).toBe(1)
+    expect(alerts).toEqual([
+      'sync_partial_failure',
+      'plaid_investments_unavailable',
+    ])
+    expect(output).toContain(
+      '[P2] plaid_investments_unavailable: Investments could not be loaded for an institution (Institutions affected: 1, Institutions total: 2) - alert sent',
+    )
+    // The alert is generic: no code, no names.
+    const body = bodies.find((b) => b.includes('plaid_investments_unavailable'))
+    expect(body).not.toContain('ADDITIONAL_CONSENT_REQUIRED')
+    expect(body).not.toContain(instPrefix)
+  })
+
+  it('also alerts for a persistent item error (ACCESS_NOT_GRANTED)', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'inv-denied' })
+    const result = await run(client, ['1'])
+    expect(result.alerts).toContain('plaid_investments_unavailable')
+    expect(await statusOf('1')).toBe('error')
+  })
+
+  it('alerts alongside the total failure when that is all that failed', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'inv-consent' })
+    const result = await run(client, ['1'])
+    expect(result.exitCode).toBe(2)
+    expect(result.alerts).toEqual([
+      'sync_total_failure',
+      'plaid_investments_unavailable',
+    ])
+  })
+
+  it.each([
+    ['inv-not-supported', 'PRODUCTS_NOT_SUPPORTED'],
+    ['inv-no-accounts', 'NO_INVESTMENT_ACCOUNTS'],
+    ['inv-not-ready', 'PRODUCT_NOT_READY'],
+  ] as const)(
+    'prints %s as a skip and raises no alert (normal for many banks)',
+    async (behavior, code) => {
+      await makeItem('1')
+      const { client } = fakePlaid({ [tokenFor('1')]: behavior })
+      const result = await run(client, ['1'])
+      expect(result.exitCode).toBe(0)
+      expect(result.alerts).toEqual([])
+      expect(output).toContain(
+        `Investments item 1 of 1: holdings skipped (${code})`,
+      )
+    },
+  )
+
+  it('does not alert for an ordinary failure code', async () => {
+    await makeItem('1')
+    await makeItem('2')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: 'ok',
+      [tokenFor('2')]: 'inv-server',
+    })
+    const result = await run(client, ['1', '2'])
+    expect(result.exitCode).toBe(1)
+    expect(result.alerts).toEqual(['sync_partial_failure'])
   })
 
   it('1 when an item already needs re-login, without calling Plaid for it', async () => {
@@ -684,7 +808,7 @@ describe('sync:all retries', () => {
     expect(calls[tokenFor('1')]).toBe(3)
     expect(result.retries).toBe(2)
     expect(sleeps).toEqual([100, 200])
-    expect(output[0]).toMatch(
+    expect(output.find((l) => l.startsWith('Sync:'))).toMatch(
       /1\/1 active institutions synced, 0 failed, 2 retries/,
     )
   })

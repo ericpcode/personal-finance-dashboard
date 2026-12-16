@@ -174,14 +174,29 @@ export function mapHoldings(
   holdings: Plaid.Holding[],
   securities: Plaid.Security[],
 ): MappedHolding[] {
+  return mapHoldingsDetailed(holdings, securities).mapped
+}
+
+/**
+ * mapHoldings, plus how many holdings each account lost for having no
+ * quantity (keyed by Plaid account id; the key is never printed).
+ */
+export function mapHoldingsDetailed(
+  holdings: Plaid.Holding[],
+  securities: Plaid.Security[],
+): { mapped: MappedHolding[]; noQuantity: Map<string, number> } {
   const bySecurity = new Map(securities.map((s) => [s.security_id, s]))
   const sorted = [...holdings].sort((a, b) =>
     a.security_id < b.security_id ? -1 : a.security_id > b.security_id ? 1 : 0,
   )
   const used = new Set<string>()
   const out: MappedHolding[] = []
+  const noQuantity = new Map<string, number>()
   for (const h of sorted) {
-    if (h.quantity === null || h.quantity === undefined) continue
+    if (h.quantity === null || h.quantity === undefined) {
+      noQuantity.set(h.account_id, (noQuantity.get(h.account_id) ?? 0) + 1)
+      continue
+    }
     const security = bySecurity.get(h.security_id)
     let symbol = securitySymbol(h.security_id, security)
     const key = `${h.account_id}\u0000${symbol}`
@@ -203,7 +218,7 @@ export function mapHoldings(
         h.institution_value === null ? null : plaidMoney(h.institution_value),
     })
   }
-  return out
+  return { mapped: out, noQuantity }
 }
 
 export type TradeTypeValue =

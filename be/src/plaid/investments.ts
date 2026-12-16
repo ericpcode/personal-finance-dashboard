@@ -14,7 +14,12 @@ import {
   resolveResponseAccounts,
   type AccountKind,
 } from './accounts.js'
-import { mapHoldings, mapTrade, type MappedTrade } from './mapping.js'
+import {
+  createDiag,
+  statsFor,
+  type InvestmentsDiag,
+} from './investmentsDiagnostics.js'
+import { mapHoldingsDetailed, mapTrade, type MappedTrade } from './mapping.js'
 
 /** First sync of an account: how far back to load trades. */
 export const BACKFILL_DAYS = 365
@@ -66,10 +71,35 @@ export async function syncHoldings(args: {
   /** plaid_account_id -> our accounts.id, accounts already known */
   accountIds: Map<string, string>
   today: string
+  /** Filled with counts only, for the diagnostic lines. */
+  diag?: InvestmentsDiag
 }): Promise<HoldingsResult> {
   const { plaid, db, accessToken, item, accountIds, today } = args
+  const diag = args.diag ?? createDiag()
   const res = await plaid.investments.getHoldings({ access_token: accessToken })
-  const mapped = mapHoldings(res.holdings, res.securities)
+  const { mapped, noQuantity } = mapHoldingsDetailed(
+    res.holdings,
+    res.securities,
+  )
+
+  // Counts for the diagnostic: what Plaid returned, per account.
+  diag.securitiesReturned = res.securities.length
+  for (const a of res.accounts) {
+    statsFor(diag, a.account_id, a.type, a.subtype).listedByHoldings = true
+  }
+  const securityIds = new Map<string, Set<string>>()
+  for (const h of res.holdings) {
+    const stats = statsFor(diag, h.account_id)
+    stats.holdingsReturned++
+    const ids = securityIds.get(h.account_id) ?? new Set<string>()
+    ids.add(h.security_id)
+    securityIds.set(h.account_id, ids)
+  }
+  for (const [key, ids] of securityIds)
+    statsFor(diag, key).securities = ids.size
+  for (const [key, n] of noQuantity) {
+    statsFor(diag, key).holdingsDropped.no_quantity = n
+  }
 
   const { resolved, created, skipped } = await resolveResponseAccounts({
     db,
@@ -86,23 +116,30 @@ export async function syncHoldings(args: {
     const list = byAccount.get(h.plaidAccountId)
     if (list) {
       list.push(h)
-    } else if (!listed.has(h.plaidAccountId)) {
+    } else if (listed.has(h.plaidAccountId)) {
+      // The account was listed but could not be used: already reported as a
+      // skipped account, and counted here as dropped holdings.
+      statsFor(diag, h.plaidAccountId).holdingsDropped.account_skipped++
+    } else {
+      statsFor(diag, h.plaidAccountId).holdingsDropped.account_not_listed++
       // A holding for an account the response never described.
       if (!skipped.some((k) => k.key === h.plaidAccountId)) {
         skipped.push(accountKind(h.plaidAccountId, null, null))
       }
     }
-    // Otherwise the account was listed but skipped; already reported.
   }
 
   let written = 0
   for (const [plaidAccountId, rows] of byAccount) {
     const accountId = resolved.get(plaidAccountId)
     if (!accountId) continue
+    let replaced = 0
     await db.transaction(async (tx) => {
-      await tx
+      const removed = await tx
         .delete(holdings)
         .where(and(eq(holdings.accountId, accountId), eq(holdings.asOf, today)))
+        .returning({ id: holdings.id })
+      replaced = removed.length
       for (const batch of chunks(rows, BATCH_SIZE)) {
         await tx.insert(holdings).values(
           batch.map((h) => ({
@@ -120,6 +157,11 @@ export async function syncHoldings(args: {
       }
     })
     written += rows.length
+    const stats = statsFor(diag, plaidAccountId)
+    stats.holdingsMapped = rows.length
+    // Today's stored rows were replaced by nothing: say so, but do not change
+    // that behavior (closed positions must disappear).
+    if (rows.length === 0 && replaced > 0) stats.replacedWithZero = replaced
   }
   return { written, resolved, created, skipped }
 }
@@ -182,10 +224,15 @@ export async function syncTrades(args: {
   now: Date
   /** IANA zone that decides which calendar day `now` is. */
   timeZone?: string
+  /** Filled with counts only, for the diagnostic lines. */
+  diag?: InvestmentsDiag
 }): Promise<TradeCounts> {
   const { plaid, db, accessToken, item, accountIds, now, timeZone } = args
+  const diag = args.diag ?? createDiag()
   const counts: TradeCounts = { added: 0, updated: 0, created: [], skipped: [] }
   if (accountIds.size === 0) return counts
+  for (const key of accountIds.keys())
+    statsFor(diag, key).tradesRequested = true
 
   const haveTrades = new Set(
     (
@@ -240,20 +287,30 @@ export async function syncTrades(args: {
   })
   counts.created = created
   counts.skipped = skipped
+  for (const a of pages.flatMap((p) => p.accounts)) {
+    statsFor(diag, a.account_id, a.type, a.subtype).listedByTrades = true
+  }
 
   const mapped = new Map<string, MappedTrade & { accountId: string }>()
   for (const t of pages.flatMap((p) => p.investment_transactions)) {
+    const stats = statsFor(diag, t.account_id)
+    stats.tradesReturned++
     const m = mapTrade(t, securities)
-    if (!m) continue
+    if (!m) {
+      stats.tradesDropped.no_amount++
+      continue
+    }
     const accountId =
       accountIds.get(m.plaidAccountId) ?? resolved.get(m.plaidAccountId)
     if (!accountId) {
+      stats.tradesDropped.account_skipped++
       // Not usable: counted once per account, never fails the item.
       if (!skipped.some((k) => k.key === m.plaidAccountId)) {
         skipped.push(accountKind(m.plaidAccountId, null, null))
       }
       continue
     }
+    stats.tradesMapped++
     mapped.set(`${accountId}\u0000${m.externalId}`, { ...m, accountId })
   }
 

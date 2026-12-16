@@ -280,8 +280,10 @@ async function runLocked(
       onlyPlaidItemIds,
       now: o.now,
       timeZone: o.timeZone,
-      // Its lines name institutions: keep them out of this output.
+      // Its lines name institutions: keep them out of this output. The
+      // investments diagnostic lines name nothing, so they are shown.
       log: () => {},
+      logDiagnostics: (line) => log(line),
     })
   } catch {
     r.retries = retrying.stats.retries
@@ -321,6 +323,7 @@ async function runLocked(
     log('Classify: skipped (no institution synced)')
     return done(2, [
       ['sync_total_failure', { failing: r.failing, total: r.total }],
+      ...investmentsRaise(summary),
       ...attentionRaise(r),
     ])
   }
@@ -348,6 +351,7 @@ async function runLocked(
       { failing: summary.failed, total: summary.items, retries: r.retries },
     ])
   }
+  raises.push(...investmentsRaise(summary))
   raises.push(...attentionRaise(r))
   const invalidRules = r.classify?.invalidRules ?? 0
   if (classifyFailed || invalidRules > 0) {
@@ -370,6 +374,18 @@ async function runLocked(
 
   const exitCode: ExitCode = r.failing === 0 && !classifyFailed ? 0 : 1
   return done(exitCode, raises)
+}
+
+/** Investments need the owner (consent or re-link) for some institution. */
+function investmentsRaise(summary: SyncSummary): AlertRaise[] {
+  return summary.investmentsAffected > 0
+    ? [
+        [
+          'plaid_investments_unavailable',
+          { affected: summary.investmentsAffected, total: summary.items },
+        ],
+      ]
+    : []
 }
 
 function attentionRaise(r: SyncAllResult): AlertRaise[] {
