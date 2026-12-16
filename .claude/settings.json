@@ -1,0 +1,41 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm --prefix fe run test:*)",
+      "Bash(npm --prefix be run test:*)",
+      "Bash(npm --prefix fe run lint:*)",
+      "Bash(npm --prefix be run lint:*)",
+      "Bash(npm --prefix fe run typecheck:*)",
+      "Bash(npm --prefix be run typecheck:*)",
+      "Bash(npm --prefix fe run build:*)",
+      "Bash(npm --prefix be run build:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git branch:*)",
+      "Bash(git add:*)"
+    ],
+    "ask": [
+      "Bash(git checkout:*)",
+      "Bash(git switch:*)",
+      "Bash(npm --prefix be run db:generate:*)",
+      "Bash(npm --prefix be run db:migrate:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)",
+      "Edit(./.env)",
+      "Edit(./.env.*)",
+      "Edit(./**/.env)",
+      "Edit(./**/.env.*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(npx drizzle-kit drop:*)",
+      "Bash(npx drizzle-kit push:*)",
+      "Bash(psql:*)"
+    ]
+  }
+}
