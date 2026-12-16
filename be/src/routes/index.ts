@@ -1,0 +1,36 @@
+import { Router } from 'express'
+import { bearerAuth } from '../http/auth.js'
+import { notFoundHandler } from '../http/errors.js'
+import { accountsRouter } from './accounts.js'
+import type { RouteContext } from './context.js'
+import { holdingsRouter } from './holdings.js'
+import { netWorthRouter } from './netWorth.js'
+import { spendingRouter } from './spending.js'
+import { summaryRouter } from './summary.js'
+import { transactionsRouter } from './transactions.js'
+
+/**
+ * Everything under /api. Read-only: only GET routes exist, so any other
+ * method (and any unknown path) gets the generic not_found. Authentication
+ * runs first, so an unauthenticated caller can't tell which paths exist.
+ */
+export function apiRouter(
+  context: RouteContext,
+  token: string | undefined,
+): Router {
+  const router = Router()
+  router.use(bearerAuth(token))
+  router.use((_req, res, next) => {
+    // Private financial data: never cache it.
+    res.set('Cache-Control', 'no-store')
+    next()
+  })
+  router.use(accountsRouter(context))
+  router.use(netWorthRouter(context))
+  router.use(summaryRouter(context))
+  router.use(spendingRouter(context))
+  router.use(transactionsRouter(context))
+  router.use(holdingsRouter(context))
+  router.use(notFoundHandler)
+  return router
+}

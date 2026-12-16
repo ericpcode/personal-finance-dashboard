@@ -16,6 +16,8 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 FROM node:26-slim AS runtime
 ENV NODE_ENV=production
+# A container must listen on all interfaces; API_TOKEN is required in production.
+ENV HOST=0.0.0.0
 WORKDIR /app
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist

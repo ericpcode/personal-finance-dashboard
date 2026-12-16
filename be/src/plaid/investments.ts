@@ -180,8 +180,10 @@ export async function syncTrades(args: {
   /** plaid_account_id -> accounts.id, the accounts to request */
   accountIds: Map<string, string>
   now: Date
+  /** IANA zone that decides which calendar day `now` is. */
+  timeZone?: string
 }): Promise<TradeCounts> {
-  const { plaid, db, accessToken, item, accountIds, now } = args
+  const { plaid, db, accessToken, item, accountIds, now, timeZone } = args
   const counts: TradeCounts = { added: 0, updated: 0, created: [], skipped: [] }
   if (accountIds.size === 0) return counts
 
@@ -199,7 +201,7 @@ export async function syncTrades(args: {
     ;(haveTrades.has(id) ? overlap : backfill).push(plaidId)
   }
 
-  const endDate = daysBefore(now, 0)
+  const endDate = daysBefore(now, 0, timeZone)
   const pages: TradesPage[] = []
   if (backfill.length > 0) {
     pages.push(
@@ -207,7 +209,7 @@ export async function syncTrades(args: {
         plaid,
         accessToken,
         backfill,
-        daysBefore(now, BACKFILL_DAYS),
+        daysBefore(now, BACKFILL_DAYS, timeZone),
         endDate,
       )),
     )
@@ -218,7 +220,7 @@ export async function syncTrades(args: {
         plaid,
         accessToken,
         overlap,
-        daysBefore(now, OVERLAP_DAYS),
+        daysBefore(now, OVERLAP_DAYS, timeZone),
         endDate,
       )),
     )

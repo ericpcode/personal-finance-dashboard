@@ -55,6 +55,11 @@ export interface SyncOptions {
   only?: SyncProduct
   /** Clock, for tests. Used for snapshot, holdings, and trade dates. */
   now?: () => Date
+  /**
+   * IANA time zone (APP_TIMEZONE) that decides which calendar day "now" is
+   * for snapshot, holdings, and trade dates. Defaults to the machine's zone.
+   */
+  timeZone?: string
   /** Receives safe output lines only. */
   log: (line: string) => void
 }
@@ -445,6 +450,7 @@ async function syncItem(
         item: itemRef,
         accountIds: investmentAccountIds,
         now,
+        timeZone: options.timeZone,
       })
       counts.tradesAdded = t.added
       counts.tradesUpdated = t.updated
@@ -500,7 +506,7 @@ async function applyFailureStatus(
 export async function syncPlaid(options: SyncOptions): Promise<SyncSummary> {
   const { db, log, only } = options
   const now = (options.now ?? (() => new Date()))()
-  const today = localDate(now)
+  const today = localDate(now, options.timeZone)
   const items = await loadItems(
     db,
     options.onlyInstitution,

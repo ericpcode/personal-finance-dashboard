@@ -1,0 +1,468 @@
+/**
+ * The read-API query functions, against a seeded throwaway database on the
+ * local test Postgres. All data is fake (see src/db/seed/fakeData.ts).
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { listAccounts } from '../src/db/queries/accounts.js'
+import { getHoldings } from '../src/db/queries/holdings.js'
+import { getNetWorth, getNetWorthHistory } from '../src/db/queries/netWorth.js'
+import { getSpendingByCategory } from '../src/db/queries/spending.js'
+import { getMonthlySummary } from '../src/db/queries/summary.js'
+import {
+  decodeCursor,
+  encodeCursor,
+  InvalidCursorError,
+  listTransactions,
+} from '../src/db/queries/transactions.js'
+import { FAKE, fakeId } from '../src/db/seed/fakeData.js'
+import { seedFakeDb } from './seedDb.js'
+import type { createThrowawayDb } from './throwawayDb.js'
+
+let ctx: Awaited<ReturnType<typeof createThrowawayDb>>
+const A = FAKE.account
+const C = FAKE.category
+
+beforeAll(async () => {
+  ctx = await seedFakeDb()
+})
+afterAll(async () => {
+  await ctx?.drop()
+})
+
+describe('listAccounts', () => {
+  it('returns active accounts with their latest balance and net worth bucket', async () => {
+    const accounts = await listAccounts(ctx.db, { includeInactive: false })
+    expect(accounts.map((a) => a.name)).toEqual([
+      'Acme Auto Loan',
+      'Acme Checking',
+      'Acme Savings',
+      'Globex Brokerage',
+      'Globex Roth IRA',
+      'Initech Card',
+      'Initech Misc Asset',
+    ])
+    const checking = accounts.find((a) => a.id === A.checking)
+    expect(checking).toMatchObject({
+      institution: 'Acme Fake Bank',
+      type: 'checking',
+      last4: '0001',
+      is_active: true,
+      balance: '5600.00',
+      balance_as_of: '2026-06-15',
+      bucket: 'cash',
+    })
+    // Debt is negative, and loans have their own type.
+    expect(accounts.find((a) => a.id === A.card)?.balance).toBe('-360.00')
+    expect(accounts.find((a) => a.id === A.loan)).toMatchObject({
+      type: 'loan',
+      balance: '-12000.00',
+      bucket: 'credit_debt',
+    })
+    expect(accounts.find((a) => a.id === A.misc)?.bucket).toBe('excluded')
+  })
+
+  it('includes inactive accounts only when asked', async () => {
+    const all = await listAccounts(ctx.db, { includeInactive: true })
+    const closed = all.find((a) => a.id === A.closed)
+    expect(closed).toMatchObject({
+      is_active: false,
+      balance: '100.00',
+      balance_as_of: '2026-05-31',
+    })
+    expect(all).toHaveLength(8)
+  })
+
+  it('never exposes more than the last four digits', async () => {
+    const accounts = await listAccounts(ctx.db, { includeInactive: true })
+    for (const a of accounts) {
+      expect(a.last4 === null || /^\d{4}$/.test(a.last4)).toBe(true)
+    }
+  })
+})
+
+describe('getNetWorth', () => {
+  it('maps accounts to buckets and totals them (investments use snapshots)', async () => {
+    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    expect(nw).toMatchObject(FAKE.netWorthOnLastDay)
+    expect(nw.as_of).toBe('2026-06-15')
+    // Cash is in the investment accounts' balances once: brokerage cash is a
+    // holding worth 500.00 and the snapshot (1610.00) already includes it.
+    const brokerage = nw.accounts.find((a) => a.id === A.brokerage)
+    expect(brokerage).toMatchObject({
+      bucket: 'investments',
+      balance: '1610.00',
+      holdings_value: '1610.00',
+    })
+    expect(nw.investments).toBe('21610.00')
+  })
+
+  it('lists but never counts accounts of type other, and omits closed accounts today', async () => {
+    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    expect(nw.accounts.find((a) => a.id === A.misc)).toMatchObject({
+      bucket: 'excluded',
+      balance: '250.00',
+    })
+    expect(nw.accounts.some((a) => a.id === A.closed)).toBe(false)
+  })
+
+  it('includes an inactive account on dates it was still reporting', async () => {
+    const nw = await getNetWorth(ctx.db, { date: '2026-05-31' })
+    expect(nw.accounts.some((a) => a.id === A.closed)).toBe(true)
+    // checking 5450.00 + savings 10000.00 + closed 100.00
+    expect(nw.cash).toBe('15550.00')
+  })
+
+  it('uses the latest snapshot on or before the date and flags stale ones', async () => {
+    // Savings has no snapshots on May 10 to 12, so on May 11 it is from May 9.
+    const nw = await getNetWorth(ctx.db, { date: '2026-05-11' })
+    expect(nw.as_of).toBe('2026-05-11')
+    const savings = nw.accounts.find((a) => a.id === A.savings)
+    expect(savings).toMatchObject({ as_of: '2026-05-09', stale: true })
+    expect(nw.accounts.find((a) => a.id === A.checking)?.stale).toBe(false)
+    // Still counted at its last known balance: checking 5250.00 + savings
+    // 10000.00 + the closed account's 100.00 (it reports until May 31).
+    expect(nw.cash).toBe('15350.00')
+  })
+
+  it('returns zeros before any snapshot exists', async () => {
+    const nw = await getNetWorth(ctx.db, { date: '2026-01-01' })
+    expect(nw.as_of).toBeNull()
+    expect(nw.accounts).toEqual([])
+    expect(nw).toMatchObject({ net_worth: '0.00', liquid: '0.00' })
+  })
+
+  it('returns money as strings with two decimals', async () => {
+    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    for (const key of [
+      'cash',
+      'investments',
+      'total_assets',
+      'credit_debt',
+      'net_worth',
+      'liquid',
+    ] as const) {
+      expect(typeof nw[key]).toBe('string')
+      expect(nw[key]).toMatch(/^-?\d+\.\d{2}$/)
+    }
+  })
+})
+
+describe('getNetWorthHistory', () => {
+  it('returns one point per day, starting at the first snapshot', async () => {
+    const points = await getNetWorthHistory(ctx.db, {
+      from: '2026-04-10',
+      to: '2026-04-17',
+    })
+    expect(points.map((p) => p.date)).toEqual(['2026-04-16', '2026-04-17'])
+    expect(points[0]).toMatchObject({
+      // checking 5000.00 + savings 10000.00 + closed account 100.00
+      cash: '15100.00',
+      investments: '21610.00',
+      credit_debt: '-12300.00', // card -300.00, loan -12000.00
+      net_worth: '24410.00',
+    })
+  })
+
+  it('splits the last day like /net-worth', async () => {
+    const points = await getNetWorthHistory(ctx.db, {
+      from: '2026-06-15',
+      to: '2026-06-15',
+    })
+    expect(points).toEqual([{ date: '2026-06-15', ...FAKE.netWorthOnLastDay }])
+  })
+
+  it('carries the last known balance across a missed snapshot', async () => {
+    const points = await getNetWorthHistory(ctx.db, {
+      from: '2026-05-09',
+      to: '2026-05-13',
+    })
+    expect(points).toHaveLength(5)
+    // Savings (10000.00) has no snapshot May 10 to 12 but is still counted:
+    // checking + 10000.00 + the closed account's 100.00.
+    expect(points.find((p) => p.date === '2026-05-10')?.cash).toBe('15340.00')
+    expect(points.find((p) => p.date === '2026-05-12')?.cash).toBe('15360.00')
+  })
+
+  it('stops counting an inactive account after its last snapshot', async () => {
+    const points = await getNetWorthHistory(ctx.db, {
+      from: '2026-05-31',
+      to: '2026-06-01',
+    })
+    expect(points.map((p) => p.cash)).toEqual(['15550.00', '15460.00'])
+  })
+
+  it('is consistent with getNetWorth on every day', async () => {
+    const points = await getNetWorthHistory(ctx.db, {
+      from: '2026-05-25',
+      to: '2026-06-05',
+    })
+    for (const point of points) {
+      const nw = await getNetWorth(ctx.db, { date: point.date })
+      expect(point).toMatchObject({
+        cash: nw.cash,
+        investments: nw.investments,
+        credit_debt: nw.credit_debt,
+        net_worth: nw.net_worth,
+        liquid: nw.liquid,
+      })
+    }
+  })
+})
+
+describe('getMonthlySummary', () => {
+  it('sums income and expenses per month (signed) and excludes transfers and pending', async () => {
+    const months = await getMonthlySummary(ctx.db, {
+      from: '2026-04',
+      to: '2026-06',
+    })
+    expect(months).toEqual([
+      { month: '2026-04', income: '0.00', expenses: '-10.00', net: '-10.00' },
+      {
+        month: '2026-05',
+        income: '3000.00',
+        expenses: '-1560.00',
+        net: '1440.00',
+      },
+      // The -400.00 transfer pair and the pending -9.99 are not counted; the
+      // +20.00 refund nets against spending.
+      {
+        month: '2026-06',
+        income: '3000.00',
+        expenses: '-1612.90',
+        net: '1387.10',
+      },
+    ])
+  })
+
+  it('puts the last day of a month in that month, not the next', async () => {
+    const may = await getMonthlySummary(ctx.db, {
+      from: '2026-05',
+      to: '2026-05',
+    })
+    // 2026-05-31 rent (-1500.00) is in May; 2026-06-01 rent is in June.
+    expect(may[0]?.expenses).toBe('-1560.00')
+  })
+
+  it('returns zero rows for months with no activity', async () => {
+    const months = await getMonthlySummary(ctx.db, {
+      from: '2026-01',
+      to: '2026-03',
+    })
+    expect(months.map((m) => m.month)).toEqual([
+      '2026-01',
+      '2026-02',
+      '2026-03',
+    ])
+    expect(months.every((m) => m.net === '0.00')).toBe(true)
+  })
+})
+
+describe('getSpendingByCategory', () => {
+  const june = { from: '2026-06-01', to: '2026-06-30' }
+
+  it('rolls detailed categories up to top level, expenses only', async () => {
+    const s = await getSpendingByCategory(ctx.db, { ...june, level: 'top' })
+    expect(s.categories.map((c) => [c.name, c.amount, c.transactions])).toEqual(
+      [
+        ['Housing', '-1500.00', 1],
+        ['Food and Drink', '-77.90', 3],
+        ['Uncategorized', '-35.00', 2],
+      ],
+    )
+    expect(s.categories[0]?.category_id).toBe(C.housing)
+    expect(s.categories[2]?.category_id).toBeNull()
+    // Same as the monthly summary's June expenses: transfers, pending, and
+    // income are excluded from both.
+    expect(s.total).toBe('-1612.90')
+  })
+
+  it('can keep detailed categories apart', async () => {
+    const s = await getSpendingByCategory(ctx.db, {
+      ...june,
+      level: 'detailed',
+    })
+    expect(s.categories.map((c) => [c.name, c.parent_name, c.amount])).toEqual([
+      ['Rent', 'Housing', '-1500.00'],
+      // -85.40 purchase and +20.00 refund
+      ['Groceries', 'Food and Drink', '-65.40'],
+      ['Uncategorized', null, '-35.00'],
+      ['Restaurants', 'Food and Drink', '-12.50'],
+    ])
+  })
+
+  it('honors the date range (inclusive) and returns an empty result for none', async () => {
+    const one = await getSpendingByCategory(ctx.db, {
+      from: '2026-05-31',
+      to: '2026-05-31',
+      level: 'top',
+    })
+    expect(one.categories.map((c) => c.amount)).toEqual(['-1500.00'])
+    const none = await getSpendingByCategory(ctx.db, {
+      from: '2026-01-01',
+      to: '2026-01-31',
+      level: 'top',
+    })
+    expect(none).toMatchObject({ total: '0.00', categories: [] })
+  })
+})
+
+describe('listTransactions', () => {
+  const all = { limit: 200 }
+
+  it('returns newest first (date, then id) and flags pending rows', async () => {
+    const page = await listTransactions(ctx.db, all)
+    expect(page.items).toHaveLength(14)
+    expect(page.next_cursor).toBeNull()
+    const keys = page.items.map((t) => `${t.date}|${t.id}`)
+    expect(keys).toEqual([...keys].sort().reverse())
+    expect(page.items[0]).toMatchObject({
+      date: '2026-06-12',
+      id: fakeId('txn', 14),
+    })
+    const pending = page.items.filter((t) => t.pending)
+    expect(pending.map((t) => t.id)).toEqual([fakeId('txn', 12)])
+    const rent = page.items.find((t) => t.id === fakeId('txn', 3))
+    expect(rent).toMatchObject({
+      amount: '-1500.00',
+      account_name: 'Acme Checking',
+      category_name: 'Rent',
+      flow_type: 'expense',
+      pending: false,
+    })
+  })
+
+  it('pages with a cursor and visits every row exactly once', async () => {
+    const seen: string[] = []
+    let cursor: string | undefined
+    let pages = 0
+    do {
+      const page = await listTransactions(ctx.db, { limit: 4, cursor })
+      seen.push(...page.items.map((t) => t.id))
+      cursor = page.next_cursor ?? undefined
+      pages++
+    } while (cursor)
+    expect(pages).toBe(4)
+    expect(new Set(seen).size).toBe(14)
+    const full = await listTransactions(ctx.db, all)
+    expect(seen).toEqual(full.items.map((t) => t.id))
+  })
+
+  it('keeps the cursor stable when rows are added or removed between pages', async () => {
+    const first = await listTransactions(ctx.db, { limit: 5 })
+    const second = await listTransactions(ctx.db, {
+      limit: 5,
+      cursor: first.next_cursor ?? undefined,
+    })
+    // A new newest row, a new row in the middle of the old range, and a
+    // deleted row already on page one.
+    const extra = [fakeId('txn', 901), fakeId('txn', 902)]
+    await ctx.pool.query(
+      `insert into transactions (id, account_id, date, amount, description, source, external_id, flow_type)
+       values ($1, $3, '2026-06-20', '-1.00', 'FAKE LATE', 'plaid', 'fake-ext-901', 'expense'),
+              ($2, $3, '2026-06-03', '-2.00', 'FAKE MIDDLE', 'plaid', 'fake-ext-902', 'expense')`,
+      [extra[0], extra[1], A.checking],
+    )
+    try {
+      const after = await listTransactions(ctx.db, {
+        limit: 5,
+        cursor: first.next_cursor ?? undefined,
+      })
+      const afterIds = after.items.map((t) => t.id)
+      // Rows at or before the cursor never reappear; rows already seen aren't repeated.
+      for (const t of first.items) expect(afterIds).not.toContain(t.id)
+      expect(afterIds).not.toContain(extra[0])
+      // The page still starts exactly where the old second page started.
+      expect(afterIds[0]).toBe(second.items[0]?.id)
+    } finally {
+      await ctx.pool.query('delete from transactions where id = any($1)', [
+        extra,
+      ])
+    }
+  })
+
+  it('filters by date range (inclusive), account, flow type, and category', async () => {
+    const day = await listTransactions(ctx.db, {
+      ...all,
+      from: '2026-06-01',
+      to: '2026-06-01',
+    })
+    expect(day.items.map((t) => t.description).sort()).toEqual([
+      'ACME LANDLORD',
+      'ACME PAYROLL',
+    ])
+    const card = await listTransactions(ctx.db, { ...all, accountId: A.card })
+    expect(card.items).toHaveLength(3)
+    const transfers = await listTransactions(ctx.db, {
+      ...all,
+      flowType: 'transfer',
+    })
+    expect(transfers.items).toHaveLength(2)
+    const exact = await listTransactions(ctx.db, {
+      ...all,
+      categoryId: C.groceries,
+    })
+    expect(exact.items).toHaveLength(3)
+    // A top-level category also matches its children.
+    const food = await listTransactions(ctx.db, { ...all, categoryId: C.food })
+    expect(food.items).toHaveLength(6)
+    const combined = await listTransactions(ctx.db, {
+      ...all,
+      accountId: A.checking,
+      flowType: 'expense',
+      from: '2026-06-01',
+    })
+    expect(combined.items.every((t) => t.account_id === A.checking)).toBe(true)
+  })
+
+  it('caps the page size', async () => {
+    const page = await listTransactions(ctx.db, { limit: 100_000 })
+    expect(page.items.length).toBeLessThanOrEqual(200)
+  })
+
+  it('round-trips cursors and rejects bad ones', () => {
+    const at = { date: '2026-06-12', id: fakeId('txn', 14) }
+    expect(decodeCursor(encodeCursor(at))).toEqual(at)
+    for (const bad of [
+      '',
+      'not-base64!!',
+      encodeCursor({ date: '2026-13-45', id: at.id }),
+      encodeCursor({ date: at.date, id: 'x; drop table' }),
+      Buffer.from('[1,2]').toString('base64url'),
+    ]) {
+      expect(() => decodeCursor(bad)).toThrow(InvalidCursorError)
+    }
+  })
+})
+
+describe('getHoldings', () => {
+  it('returns each account’s newest holdings, grouped by account', async () => {
+    const h = await getHoldings(ctx.db)
+    expect(h.accounts.map((a) => a.account_name)).toEqual([
+      'Globex Brokerage',
+      'Globex Roth IRA',
+    ])
+    const brokerage = h.accounts[0]
+    // The older (2026-06-14) FAKEA row is not included.
+    expect(brokerage?.as_of).toBe('2026-06-15')
+    expect(brokerage?.positions.map((p) => p.symbol)).toEqual([
+      'FAKEA',
+      'ID:fake-cash',
+      'FAKEB',
+      'FAKEC',
+    ])
+    expect(brokerage?.total_market_value).toBe('1610.00')
+    expect(brokerage?.unpriced).toBe(1)
+    expect(brokerage?.positions[0]).toMatchObject({
+      quantity: '10.00000000',
+      price: '100.00000000',
+      market_value: '1000.00',
+      cost_basis: '800.00',
+    })
+    expect(h.total_market_value).toBe('21610.00')
+  })
+
+  it('keeps quantities exact', async () => {
+    const h = await getHoldings(ctx.db)
+    expect(h.accounts[1]?.positions[0]?.quantity).toBe('100.12345678')
+  })
+})

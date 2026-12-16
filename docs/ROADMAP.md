@@ -16,7 +16,7 @@ What is done and what is left. For how the database layer was built, see [DATABA
 
 ### Product features
 
-- [ ] **Read API**: typed query functions and GET endpoints for net worth, monthly summary, spending by category, transactions, accounts, and holdings. The AI chat will reuse the query functions.
+- [x] **Read API**: typed query functions and GET endpoints for net worth (and its history), monthly summary, spending by category, transactions, accounts, and holdings, behind an optional bearer token. See [API.md](API.md). The AI chat will reuse the query functions.
 - [ ] **Dashboard UI**: overview (net worth, income vs. spending, spending by category), a filterable transactions table, accounts, and holdings. Needs a UI library decision first.
 - [ ] **Net worth history chart**: balance snapshots accumulate daily from the first scheduled sync.
 - [ ] **Editing in the UI**: change a transaction's category (recorded as manual), and manage categories and rules without SQL.

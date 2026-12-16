@@ -110,8 +110,8 @@ Plaid access tokens are encrypted before they are stored in `plaid_items.access_
 - **`--only`:** `transactions` or `investments` runs just that product; with no flag both run. Accounts and balances always sync, since they supply the item's products and account IDs. `--item` combines with `--only`, so one institution can be tested at a time.
 - **Inputs:** `syncPlaid` takes the Plaid client, the database, and the decrypt function, so tests use a fake client, fake crypto, and the local test Postgres. `PLAID_CLIENT_ID`, `PLAID_SECRET`, and `PLAID_ENV` (`sandbox` or `production`) are optional in the main env validation and are checked only when the script starts; errors name variables, never values. The client is the official `plaid` package (`PlaidClient`).
 - **Items:** every `plaid_items` row with status `active`, optionally one institution by name. The token is decrypted with `plaid_item_id` as AAD. Each item is handled on its own: a failure is reported and the next item continues.
-- **Accounts:** `/accounts/get`, upserted by `plaid_account_id` under the item's institution. Plaid type and subtype map to `account_type` (anything unknown, including loans, becomes `other`); `last4` is kept only when the mask is exactly 4 digits. The sync refuses to write a `plaid_account_id` under a non-`plaid` institution, which is the rule the schema can't enforce.
-- **Balances:** one `balance_snapshots` row per account per day, upserted. Plaid reports credit and loan balances as positive amounts owed; they are stored negative.
+- **Accounts:** `/accounts/get`, upserted by `plaid_account_id` under the item's institution. Plaid type and subtype map to `account_type` (Plaid `loan` becomes `loan`; anything unknown becomes `other`); `last4` is kept only when the mask is exactly 4 digits. The sync refuses to write a `plaid_account_id` under a non-`plaid` institution, which is the rule the schema can't enforce.
+- **Balances:** one `balance_snapshots` row per account per day, upserted (so a rerun on the same day updates the row, never duplicates it). The day is the calendar day in `APP_TIMEZONE`, which also dates holdings and the trade fetch window. Plaid reports credit and loan balances as positive amounts owed; they are stored negative.
 - **Transactions:** only for items that have the `transactions` product. `/transactions/sync` runs from the saved `sync_cursor` while `has_more`. Added, modified, and removed are applied in one database transaction per item, and the cursor is saved last in that same transaction, so a failure leaves the cursor unchanged. On `TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION` the fetched pages are discarded and the fetch restarts from the saved cursor (a few attempts).
 - **Mapping:** `external_id` is Plaid's `transaction_id`, `source = plaid`, the amount sign is flipped (money out is negative), and `pending` is kept as given. `plaid_category` is the personal finance category as `PRIMARY > DETAILED`. `dedupe_key`, `category_id`, and `category_source` stay null.
 - **`flow_type`:** set only on insert: `income` when the primary category is `INCOME`, otherwise `expense`. A re-sync of a modified transaction updates only Plaid-owned fields (date, amount, description, merchant, `plaid_category`, `pending`) and never touches the category or `flow_type`. Transfer detection and category rules come later.
@@ -127,6 +127,18 @@ Plaid access tokens are encrypted before they are stored in `plaid_items.access_
   - **Skips:** `PRODUCT_NOT_READY`, `PRODUCTS_NOT_SUPPORTED`, and `NO_INVESTMENT_ACCOUNTS` skip that product and say so (`skipped (CODE)`); they are not failures. The same codes skip the transactions step too.
 - **Errors:** `ITEM_LOGIN_REQUIRED` sets the item to `login_required`, whichever step raised it. `INVALID_ACCESS_TOKEN`, `ITEM_NOT_FOUND`, `ACCESS_NOT_GRANTED`, `NO_ACCOUNTS`, and `USER_PERMISSION_REVOKED` set it to `error`. Anything else (rate limits, an institution outage, network or local errors) leaves the status alone so the next run retries. Items that aren't `active` are skipped.
 - **Output:** per institution, counts only (accounts upserted, transactions added / modified / removed, holdings upserted, trades added / updated), or `skipped (CODE)` / `failed (CODE)` per product with the Plaid `error_code`, then a total line. A product that failed counts the institution as failed, and the script exits 1. Tokens, IDs, symbols, quantities, amounts, names, and raw error messages are never printed, because SDK errors can carry request details.
+
+## Read API
+
+Read-only GET endpoints under `/api` serve the dashboard (`be/src/routes/`, thin: validate with Zod, call a query function, send). Every endpoint, parameter, and example response is in [API.md](API.md).
+- **Query layer** (`be/src/db/queries/`): plain functions taking a database handle, tested against the local test Postgres. The AI chat will call the same functions, so its answers also come from real queries.
+- **Net worth** (`be/src/finance/netWorth.ts`): `cash` = checking and savings, `investments` = brokerage, retirement, and crypto, `credit_debt` = credit and loan (negative), and `other` is listed but never counted. Investment accounts use the latest balance snapshot, never holdings value, because the snapshot already includes brokerage cash. `net_worth = cash + investments + credit_debt`; `liquid = cash + credit_debt`.
+- **Totals** count `income` and `expense` flows only (transfers excluded, refunds net against spending) and never pending transactions. Expenses are returned signed (negative).
+- **Money** is a string from the database to the response; sums are done in SQL or in integer cents.
+- **Time:** the database stays UTC. `APP_TIMEZONE` (default `America/New_York`) is used only to turn "now" into a day or month. Plain `date` columns are used as stored.
+- **Access:** `HOST` defaults to `127.0.0.1`. If `API_TOKEN` is set, `/api` needs `Authorization: Bearer <token>` (constant-time compare); in production the token is required and startup fails without it. Tailscale is still the network boundary; the token is a second layer.
+- **Errors** are `{ error: { code, message } }` with generic messages and stable codes (`invalid_request`, `unauthorized`, `not_found`, `internal_error`). No stack traces, SQL, data, or tokens in responses or logs. Request bodies and query strings are never logged.
+- **Fake data:** `be/src/db/seed/fakeData.ts` holds the seed for tests and demo mode, and refuses databases whose name doesn't contain `test`.
 
 ## Scheduled sync
 
@@ -156,7 +168,8 @@ personal-finance-dashboard/
 │  ├─ src/
 │  │  ├─ index.ts             starts the server
 │  │  ├─ config/              env loading and validation
-│  │  ├─ http/                routes and middleware (auth, errors)
+│  │  ├─ http/                app setup and middleware (bearer auth, errors)
+│  │  ├─ routes/              GET /api routes: thin, Zod-validated
 │  │  ├─ db/
 │  │  │  ├─ schema.ts         Drizzle schema
 │  │  │  ├─ client.ts         connection setup
