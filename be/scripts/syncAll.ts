@@ -18,11 +18,14 @@ import {
 } from '../src/config/env.js'
 import { createAlerterFromEnv } from '../src/alerts/alerter.js'
 import { createDb } from '../src/db/client.js'
+import { stampedError, stampedLog } from '../src/logging/timestamp.js'
 import { EXIT_MEANINGS, runSyncAll } from '../src/jobs/syncAll.js'
 import { createPlaidClient } from '../src/plaid/client.js'
 import { decryptToken } from '../src/security/tokenCrypto.js'
 
-const log = (line: string) => console.log(line)
+// This job's output goes to a log file: every line gets a UTC timestamp.
+const log = stampedLog()
+const logError = stampedError()
 
 // Built from process.env on its own (not from loadEnv), so an alert can still
 // go out when some other setting is what stopped the run.
@@ -43,7 +46,7 @@ function envMessage(error: unknown): string {
 
 async function main(): Promise<number> {
   if (process.argv.length > 2) {
-    console.error('Usage: sync:all (takes no arguments)')
+    logError('Usage: sync:all (takes no arguments)')
     return hardFailure()
   }
 
@@ -51,7 +54,7 @@ async function main(): Promise<number> {
   try {
     env = loadEnv()
   } catch (error) {
-    console.error(envMessage(error))
+    logError(envMessage(error))
     await alerter.raise('sync_total_failure')
     return hardFailure()
   }
@@ -63,7 +66,7 @@ async function main(): Promise<number> {
     plaidConfig = requirePlaidConfig(env)
     requireTokenEncryptionKey(env)
   } catch (error) {
-    console.error(envMessage(error))
+    logError(envMessage(error))
     await alerter.raise('sync_total_failure')
     return hardFailure()
   }
@@ -96,7 +99,7 @@ main().then(
   },
   () => {
     // Never print the error itself: it can carry secrets or data.
-    console.error('sync:all failed unexpectedly (details hidden)')
+    logError('sync:all failed unexpectedly (details hidden)')
     process.exitCode = hardFailure()
     return alerter.raise('sync_total_failure').then(
       () => undefined,

@@ -2,7 +2,8 @@
  * One structured log line per request, and the server-generated ref that ties
  * a response to it.
  *
- * What a line may contain: the method (from a fixed list), the route pattern
+ * What a line may contain: the level, the time the response finished (UTC,
+ * ISO 8601 with a Z; see logging/timestamp.ts), the method (from a fixed list), the route pattern
  * (never the query string, and nothing the caller typed: an unmatched path is
  * shown as "-"), the status, a catalog code and reason, the ref, the duration,
  * and for 5xx a SQLSTATE, a class name, and a project-relative source
@@ -11,6 +12,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import type { Request, RequestHandler, Response } from 'express'
+import { logTime, type Clock } from '../logging/timestamp.js'
 import {
   REASONS,
   type ErrorCode,
@@ -104,7 +106,10 @@ export function formatLine(
  * line for the request when the response ends. /health is skipped: it is
  * polled constantly and says nothing.
  */
-export function requestLogger(log: Logger = consoleLogger): RequestHandler {
+export function requestLogger(
+  log: Logger = consoleLogger,
+  now?: Clock,
+): RequestHandler {
   return (req, res, next) => {
     if (req.path === '/health') {
       next()
@@ -120,6 +125,8 @@ export function requestLogger(log: Logger = consoleLogger): RequestHandler {
       const failed = status >= 500
       const line = formatLine({
         level: levelFor(status),
+        // Right after level, so a line still starts with `level=`.
+        time: logTime(now),
         method: METHODS.has(req.method) ? req.method : 'OTHER',
         route: routeOf(req, res),
         status,

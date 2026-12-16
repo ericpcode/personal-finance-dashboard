@@ -10,6 +10,7 @@
  * backup/tokenBackup.ts.
  */
 import { loadEnv, requireBackupEncryptionKey } from '../src/config/env.js'
+import { stampedLog } from '../src/logging/timestamp.js'
 import { runCli } from './backup/cli.js'
 import { assertOutsideRepo, resolveBackupDir } from './backup/paths.js'
 import { backupTokens } from './backup/tokenBackup.js'
@@ -28,11 +29,12 @@ async function main(): Promise<number> {
     dir,
     key,
     now: new Date(),
-    log: (line) => console.log(line),
+    log: stampedLog(),
   })
   return 0
 }
 
 void runCli(main, 'Token backup failed (details hidden)', {
   alertId: 'backup_tokens_failed',
+  stamp: true,
 })

@@ -673,7 +673,7 @@ describe('errors', () => {
     // One structured line per request, at error level for a 500.
     expect(logged).toHaveBeenCalledTimes(5)
     expect(String(logged.mock.calls[0]?.[0])).toMatch(
-      /^level=error method=GET route=\/api\/accounts status=500 code=internal_error ref=[0-9a-f]{8} ms=\d+/,
+      /^level=error time=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z method=GET route=\/api\/accounts status=500 code=internal_error ref=[0-9a-f]{8} ms=\d+/,
     )
   })
 

@@ -18,9 +18,12 @@ import { createStaleCheckDb } from '../src/alerts/staleDb.js'
 import { parsePositiveInt } from '../src/alerts/stale.js'
 import { type Env, loadEnv, requireDatabaseUrl } from '../src/config/env.js'
 import { createDb } from '../src/db/client.js'
+import { stampedError, stampedLog } from '../src/logging/timestamp.js'
 import { listBackups, resolveBackupDir } from './backup/paths.js'
 
-const log = (line: string) => console.log(line)
+// This job's output goes to a log file: every line gets a UTC timestamp.
+const log = stampedLog()
+const logError = stampedError()
 
 /** Env errors name variables only, never values. */
 function envMessage(error: unknown): string {
@@ -41,14 +44,14 @@ function limit(env: Env, name: 'STORAGE_LIMIT_MB' | 'PLAID_ITEM_LIMIT') {
 
 async function main(): Promise<number> {
   if (process.argv.length > 2) {
-    console.error('Usage: alerts:check-stale (takes no arguments)')
+    logError('Usage: alerts:check-stale (takes no arguments)')
     return 2
   }
   let env: Env
   try {
     env = loadEnv()
   } catch (error) {
-    console.error(envMessage(error))
+    logError(envMessage(error))
     return 2
   }
 
@@ -95,7 +98,7 @@ main().then(
   },
   () => {
     // Never print the error itself: it can carry secrets or data.
-    console.error('alerts:check-stale failed unexpectedly (details hidden)')
+    logError('alerts:check-stale failed unexpectedly (details hidden)')
     process.exitCode = 2
   },
 )

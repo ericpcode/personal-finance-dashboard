@@ -15,6 +15,7 @@ import {
   requireDatabaseUrl,
   requirePgDockerImage,
 } from '../src/config/env.js'
+import { stampedLog } from '../src/logging/timestamp.js'
 import { runCli } from './backup/cli.js'
 import { backupDatabase } from './backup/dbBackup.js'
 import { spawnProcess } from './backup/docker.js'
@@ -56,11 +57,12 @@ async function main(): Promise<number> {
     now: new Date(),
     spawner: spawnProcess,
     baseEnv: process.env,
-    log: (line) => console.log(line),
+    log: stampedLog(),
   })
   return 0
 }
 
 void runCli(main, 'Database backup failed (details hidden)', {
   alertId: 'backup_db_failed',
+  stamp: true,
 })

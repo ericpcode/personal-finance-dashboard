@@ -151,6 +151,8 @@ npm --prefix be run alerts:check-stale
 - **The Monday checks** need no stored state: because they only run on Mondays (in `APP_TIMEZONE`), a condition that stays true alerts once a week instead of every day.
 - **Limits are yours to set.** Nothing guesses your Neon or Plaid limits. `STORAGE_LIMIT_MB` (the storage limit in megabytes, from the Neon console) and `PLAID_ITEM_LIMIT` (how many institutions your plan allows) go in `be/.env`. Anything that is not a positive whole number is ignored and named once, without its value.
 
+Every line starts with a UTC timestamp, like `2026-12-16T21:31:02.479Z Check: …` (the samples below leave it out). The timestamp is only in what the script prints; the Discord message never has one.
+
 Exit codes: 0 nothing to report, 1 an alert was raised, 2 it could not run fully (invalid configuration, or no `DATABASE_URL` so the database checks were skipped). Each alert id is sent at most once per run. Output is counts and fixed text, for example:
 
 ```text

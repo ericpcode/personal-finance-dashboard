@@ -10,6 +10,11 @@
  */
 import { type Alerter, createAlerterFromEnv } from '../../src/alerts/alerter.js'
 import type { AlertId } from '../../src/alerts/catalog.js'
+import {
+  stampedError,
+  stampedLog,
+  type Clock,
+} from '../../src/logging/timestamp.js'
 import { BackupCryptoError } from '../../src/security/fileCrypto.js'
 import { SafeError } from '../plaidTokenLoader.js'
 
@@ -32,13 +37,25 @@ export interface CliOptions {
   alertId?: AlertId
   /** For tests. Defaults to one built from process.env. */
   alerter?: Alerter
+  /**
+   * Put a UTC timestamp in front of what this wrapper prints. On for the
+   * unattended backups (their output goes to a log file); off for the restore
+   * scripts, which are run by hand. Never touches the alert's contents.
+   */
+  stamp?: boolean
+  /** Clock for the timestamps, for tests. */
+  now?: Clock
 }
+
+const plainLog = (line: string) => console.log(line)
+const plainError = (line: string) => console.error(line)
 
 async function raiseFailure(options: CliOptions): Promise<void> {
   if (!options.alertId) return
   try {
     const alerter =
-      options.alerter ?? createAlerterFromEnv((line) => console.log(line))
+      options.alerter ??
+      createAlerterFromEnv(options.stamp ? stampedLog(options.now) : plainLog)
     await alerter.raise(options.alertId)
   } catch {
     // An alert that can't be sent never changes the script's outcome.
@@ -50,13 +67,14 @@ export function runCli(
   fallback: string,
   options: CliOptions = {},
 ): Promise<void> {
+  const printError = options.stamp ? stampedError(options.now) : plainError
   return main().then(
     async (code) => {
       process.exitCode = code
       if (code !== 0) await raiseFailure(options)
     },
     async (error: unknown) => {
-      console.error(safeErrorMessage(error, fallback))
+      printError(safeErrorMessage(error, fallback))
       process.exitCode = 1
       await raiseFailure(options)
     },
