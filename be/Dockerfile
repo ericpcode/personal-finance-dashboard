@@ -21,6 +21,9 @@ ENV HOST=0.0.0.0
 WORKDIR /app
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
+# Only the migration list (meta/_journal.json) is read, at startup, to say if
+# the database is behind. The image never runs migrations.
+COPY --chown=node:node migrations ./migrations
 COPY --chown=node:node package.json ./
 USER node
 EXPOSE 3000

@@ -659,20 +659,34 @@ describe('errors', () => {
       const res = await request(broken).get(path)
       expect(res.status).toBe(500)
       expect(res.body).toEqual({
-        error: { code: 'internal_error', message: 'Something went wrong.' },
+        error: {
+          status: 500,
+          code: 'internal_error',
+          message: 'Something went wrong.',
+          ref: expect.stringMatching(/^[0-9a-f]{8}$/),
+        },
       })
       expect(res.text).not.toMatch(/SECRET|SELECT|secret_column|at .*\.ts/i)
     }
     const output = JSON.stringify(logged.mock.calls)
     expect(output).not.toMatch(/SECRET|SELECT|secret_column/i)
-    expect(logged).toHaveBeenCalledWith('Request failed (details hidden)')
+    // One structured line per request, at error level for a 500.
+    expect(logged).toHaveBeenCalledTimes(5)
+    expect(String(logged.mock.calls[0]?.[0])).toMatch(
+      /^level=error method=GET route=\/api\/accounts status=500 code=internal_error ref=[0-9a-f]{8} ms=\d+/,
+    )
   })
 
   it('returns not_found for unknown paths', async () => {
     const res = await api().get('/api/does-not-exist')
     expect(res.status).toBe(404)
     expect(res.body).toEqual({
-      error: { code: 'not_found', message: 'Not found.' },
+      error: {
+        status: 404,
+        code: 'not_found',
+        message: 'Not found.',
+        ref: expect.stringMatching(/^[0-9a-f]{8}$/),
+      },
     })
   })
 
