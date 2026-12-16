@@ -1,0 +1,38 @@
+# be
+
+Backend for the personal finance dashboard: Node + TypeScript (ESM), Express, and Drizzle on Postgres (Neon in development and production, local Docker Postgres for tests).
+
+## Setup
+
+1. `npm install`
+2. Copy `.env.example` to `.env` and set `DATABASE_URL`. Never commit `.env`.
+3. `npm run dev`, then check `GET http://localhost:3000/health`.
+
+## Scripts
+
+Run these from `be/`, or from the repo root with `npm --prefix be run <script>`.
+
+| Script                | What it does                                                       |
+| --------------------- | ------------------------------------------------------------------ |
+| `npm run dev`         | Start with reload (tsx watch)                                      |
+| `npm run build`       | Compile to `dist/`                                                 |
+| `npm run start`       | Run the compiled server                                            |
+| `npm run test`        | Run tests once with Vitest                                         |
+| `npm run lint`        | Lint with ESLint                                                   |
+| `npm run typecheck`   | Run TypeScript without emitting                                    |
+| `npm run format`      | Format with Prettier                                               |
+| `npm run db:generate` | Generate SQL migrations from `src/db/schema.ts` into `migrations/` |
+| `npm run db:migrate`  | Apply migrations to the database in `DATABASE_URL`                 |
+
+drizzle-kit reads `DATABASE_URL` from the environment, so export it in your shell (or load `.env`) before running the `db:*` scripts.
+
+## Docker
+
+The image is built from `be/` only and runs as the non-root `node` user:
+
+```sh
+docker build -t pfd-be .
+docker run --rm -p 3000:3000 -e DATABASE_URL=... pfd-be
+```
+
+See `../docs/ARCHITECTURE.md` for the folder layout and design decisions.
