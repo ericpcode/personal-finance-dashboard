@@ -33,6 +33,13 @@ const envSchema = z.object({
       message: `must be base64 that decodes to exactly ${TOKEN_ENCRYPTION_KEY_BYTES} bytes`,
     })
     .optional(),
+  /**
+   * Plaid API credentials, needed only by the sync script. Optional here so
+   * the server and CI start without them; sync:plaid calls requirePlaidConfig().
+   */
+  PLAID_CLIENT_ID: z.string().min(1).optional(),
+  PLAID_SECRET: z.string().min(1).optional(),
+  PLAID_ENV: z.enum(['sandbox', 'production']).optional(),
 })
 
 export type Env = z.infer<typeof envSchema>
@@ -72,4 +79,22 @@ export function requireTokenEncryptionKey(env: Env): Buffer {
     throw new Error('TOKEN_ENCRYPTION_KEY is not set')
   }
   return Buffer.from(env.TOKEN_ENCRYPTION_KEY, 'base64')
+}
+
+export interface PlaidConfig {
+  clientId: string
+  secret: string
+  env: 'sandbox' | 'production'
+}
+
+/** Return the Plaid credentials, or throw naming the first missing variable. */
+export function requirePlaidConfig(env: Env): PlaidConfig {
+  if (!env.PLAID_CLIENT_ID) throw new Error('PLAID_CLIENT_ID is not set')
+  if (!env.PLAID_SECRET) throw new Error('PLAID_SECRET is not set')
+  if (!env.PLAID_ENV) throw new Error('PLAID_ENV is not set')
+  return {
+    clientId: env.PLAID_CLIENT_ID,
+    secret: env.PLAID_SECRET,
+    env: env.PLAID_ENV,
+  }
 }

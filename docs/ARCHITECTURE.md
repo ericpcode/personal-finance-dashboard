@@ -92,6 +92,21 @@ Plaid access tokens are encrypted before they are stored in `plaid_items.access_
 - **Output:** labels, `inserted` / `skipped` / `invalid` (with the names of invalid fields), and counts only. Tokens, item IDs, payloads, keys, file contents, and raw error messages are never printed.
 - **Backup:** until an encrypted backup exists, the plaintext token files are the only backup of the tokens. Keep them, and keep them out of the repo and cloud sync. If both they and `TOKEN_ENCRYPTION_KEY` are lost, every institution must be re-linked.
 
+## Plaid sync
+
+`npm --prefix be run sync:plaid [-- --item "<institution name>"]` (`be/scripts/syncPlaid.ts`, logic in `be/src/plaid/sync.ts`) pulls accounts, balances, and transactions from Plaid. The owner runs it; Claude and tests never run it against real Plaid or Neon. Investments are a separate, later step.
+- **Inputs:** `syncPlaid` takes the Plaid client, the database, and the decrypt function, so tests use a fake client, fake crypto, and the local test Postgres. `PLAID_CLIENT_ID`, `PLAID_SECRET`, and `PLAID_ENV` (`sandbox` or `production`) are optional in the main env validation and are checked only when the script starts; errors name variables, never values. The client is the official `plaid` package (`PlaidClient`).
+- **Items:** every `plaid_items` row with status `active`, optionally one institution by name. The token is decrypted with `plaid_item_id` as AAD. Each item is handled on its own: a failure is reported and the next item continues.
+- **Accounts:** `/accounts/get`, upserted by `plaid_account_id` under the item's institution. Plaid type and subtype map to `account_type` (anything unknown, including loans, becomes `other`); `last4` is kept only when the mask is exactly 4 digits. The sync refuses to write a `plaid_account_id` under a non-`plaid` institution, which is the rule the schema can't enforce.
+- **Balances:** one `balance_snapshots` row per account per day, upserted. Plaid reports credit and loan balances as positive amounts owed; they are stored negative.
+- **Transactions:** only for items that have the `transactions` product. `/transactions/sync` runs from the saved `sync_cursor` while `has_more`. Added, modified, and removed are applied in one database transaction per item, and the cursor is saved last in that same transaction, so a failure leaves the cursor unchanged. On `TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION` the fetched pages are discarded and the fetch restarts from the saved cursor (a few attempts).
+- **Mapping:** `external_id` is Plaid's `transaction_id`, `source = plaid`, the amount sign is flipped (money out is negative), and `pending` is kept as given. `plaid_category` is the personal finance category as `PRIMARY > DETAILED`. `dedupe_key`, `category_id`, and `category_source` stay null.
+- **`flow_type`:** set only on insert: `income` when the primary category is `INCOME`, otherwise `expense`. A re-sync of a modified transaction updates only Plaid-owned fields (date, amount, description, merchant, `plaid_category`, `pending`) and never touches the category or `flow_type`. Transfer detection and category rules come later.
+- **Money:** Plaid's JSON numbers go to integer cents and then to a string with exactly 2 decimals. Nothing is stored as a float.
+- **Idempotent:** a re-run with nothing new from Plaid changes no rows; unchanged accounts and snapshots are not rewritten.
+- **Errors:** `ITEM_LOGIN_REQUIRED` sets the item to `login_required`. `INVALID_ACCESS_TOKEN`, `ITEM_NOT_FOUND`, `ACCESS_NOT_GRANTED`, `NO_ACCOUNTS`, and `USER_PERMISSION_REVOKED` set it to `error`. Anything else (rate limits, an institution outage, network or local errors) leaves the status alone so the next run retries. Items that aren't `active` are skipped.
+- **Output:** per institution, counts only (accounts upserted, transactions added / modified / removed) or the Plaid `error_code`, then a total line. Tokens, IDs, amounts, merchant names, and raw error messages are never printed, because SDK errors can carry request details.
+
 ## Repo structure
 ```
 personal-finance-dashboard/
