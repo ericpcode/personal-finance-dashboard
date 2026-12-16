@@ -1,4 +1,3 @@
-import { isApiError } from '@/api/errors.ts'
 import { useNetWorth } from '@/api/queries.ts'
 import type { NetWorth } from '@/api/schemas.ts'
 import { Button } from '@/components/ui/button.tsx'
@@ -11,16 +10,7 @@ import {
 } from '@/components/ui/card.tsx'
 import { Skeleton } from '@/components/ui/skeleton.tsx'
 import { formatDate, formatMoney } from '@/lib/money.ts'
-
-function errorText(error: unknown): string {
-  if (isApiError(error)) {
-    if (error.kind === 'network') return 'Could not reach the server.'
-    if (error.kind === 'invalid_response') {
-      return 'The server sent data in an unexpected format.'
-    }
-  }
-  return 'Net worth could not be loaded.'
-}
+import { errorMessage } from './errorMessage.ts'
 
 function Row({
   label,
@@ -117,7 +107,7 @@ export function NetWorthCard() {
   } else if (query.isError) {
     body = (
       <div role="alert" className="space-y-3">
-        <p className="text-sm">{errorText(query.error)}</p>
+        <p className="text-sm">{errorMessage(query.error, 'Net worth')}</p>
         <Button
           type="button"
           variant="outline"

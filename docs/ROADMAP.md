@@ -12,14 +12,15 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [x] Encrypted database and token backups, with a restore check and a weekly schedule
 - [x] Daily scheduled sync and classify, with generic Discord alerts on failure
 - [x] Dashboard shell: Tailwind and shadcn/ui, routing, token unlock screen, demo mode, and the net worth card
+- [x] Overview page: net worth history chart, this month vs last month, income vs spending, and top spending categories
 
 ## Next
 
 ### Product features
 
 - [x] **Read API**: typed query functions and GET endpoints for net worth (and its history), monthly summary, spending by category, transactions, accounts, and holdings, behind an optional bearer token. See [API.md](API.md). The AI chat will reuse the query functions.
-- [ ] **Dashboard pages**: income vs. spending and spending by category on the overview, a filterable transactions table, accounts, and holdings. The shell and the net worth card are done.
-- [ ] **Net worth history chart**: balance snapshots accumulate daily from the first scheduled sync.
+- [ ] **Dashboard pages**: a filterable transactions table, a spending page, accounts, and holdings. The shell and the overview are done.
+- [x] **Net worth history chart**: on the overview. It shows a "history builds daily" note until there are two days of snapshots.
 - [ ] **Editing in the UI**: change a transaction's category (recorded as manual), and manage categories and rules without SQL.
 - [ ] **AI chat tab**: tool definitions over the read API's query functions, Claude API with prepaid credits (start with the smaller model), capped results, and no account numbers or tokens ever sent to the model. See the chat model decision in ARCHITECTURE.md.
 - [ ] Optional later: budgets, recurring and subscription detection, investment allocation and performance views.
@@ -65,7 +66,7 @@ What is done and what is left. For how the database layer was built, see [DATABA
 ## Suggested order
 
 1. Read API
-2. Dashboard shell, then the remaining pages
+2. Dashboard shell and overview, then the remaining pages
 3. CSV import and data cleanup
 4. Hosting, Tailscale, and demo mode
 5. AI chat

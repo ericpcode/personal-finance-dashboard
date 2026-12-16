@@ -1,0 +1,64 @@
+/**
+ * Calendar helpers. Dates are "YYYY-MM-DD" strings and months "YYYY-MM"; they
+ * are never parsed with new Date("YYYY-MM-DD") (that is midnight UTC and shows
+ * the previous day in the Americas). Arithmetic goes through Date.UTC on
+ * numeric parts, which has no time zone or daylight-saving shifts.
+ *
+ * This file is exempt from the ESLint ban on Number(): it handles dates, not
+ * money.
+ */
+
+const FALLBACK_TIMEZONE = 'America/New_York'
+
+function validZone(zone: string | undefined): string {
+  if (!zone) return FALLBACK_TIMEZONE
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    return zone
+  } catch {
+    return FALLBACK_TIMEZONE
+  }
+}
+
+/**
+ * The time zone that decides "which month is now" on the frontend. It must
+ * match the backend's APP_TIMEZONE. Optional override: VITE_APP_TIMEZONE
+ * (not a secret).
+ */
+export const APP_TIMEZONE: string = validZone(import.meta.env.VITE_APP_TIMEZONE)
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** The calendar date (YYYY-MM-DD) of an instant, in a time zone. */
+export function dateInZone(now: Date, timeZone: string = APP_TIMEZONE): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now)
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+
+/** The month (YYYY-MM) of an instant, in a time zone. */
+export function monthInZone(
+  now: Date,
+  timeZone: string = APP_TIMEZONE,
+): string {
+  return dateInZone(now, timeZone).slice(0, 7)
+}
+
+/** Add days to a YYYY-MM-DD date (negative to subtract). */
+export function addDays(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const moved = new Date(Date.UTC(year, month - 1, day + days))
+  return `${moved.getUTCFullYear()}-${pad(moved.getUTCMonth() + 1)}-${pad(moved.getUTCDate())}`
+}
+
+/** Add months to a YYYY-MM month (negative to subtract). */
+export function addMonths(month: string, months: number): string {
+  const [year, m] = month.split('-').map(Number)
+  const moved = new Date(Date.UTC(year, m - 1 + months, 1))
+  return `${moved.getUTCFullYear()}-${pad(moved.getUTCMonth() + 1)}`
+}

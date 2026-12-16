@@ -9,6 +9,7 @@
  * UI never computes with money.
  */
 import type { ApiClient, TransactionFilters } from '@/api/types.ts'
+import { addDays, addMonths, dateInZone, monthInZone } from '@/lib/time.ts'
 import type {
   AccountsResponse,
   Holdings,
@@ -22,20 +23,8 @@ import type {
 const money = (dollars: number): string => `${dollars}.00`
 const pad = (n: number): string => String(n).padStart(2, '0')
 
-function isoDay(date: Date): string {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
-function daysAgo(now: Date, days: number): string {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days)
-  return isoDay(d)
-}
-
-function monthsAgo(now: Date, months: number): string {
-  const d = new Date(now.getFullYear(), now.getMonth() - months, 1)
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
-}
-
+// Dates and months use the same APP_TIMEZONE helpers as the real app, so demo
+// mode and real mode agree on which month it is.
 // Fake accounts. Whole dollars; the buckets below add up by construction.
 const ACCOUNTS = [
   {
@@ -96,10 +85,14 @@ const ACCOUNTS = [
 
 // cash 12500, investments 48000, credit_debt -4250.
 const END = { cash: 12500, investments: 48000, debt: -4250 }
-const HISTORY_DAYS = 30
+// A year of daily history, so the 30/90/365-day ranges all have data.
+const HISTORY_DAYS = 365
 
 export function createDemoData(now: Date = new Date()) {
-  const today = isoDay(now)
+  const today = dateInZone(now)
+  const thisMonth = monthInZone(now)
+  const daysAgo = (days: number) => addDays(today, -days)
+  const monthsAgo = (months: number) => addMonths(thisMonth, -months)
 
   const accounts: AccountsResponse = {
     accounts: ACCOUNTS.map((a) => ({
@@ -141,38 +134,46 @@ export function createDemoData(now: Date = new Date()) {
     })),
   }
 
+  // Deterministic, gently wavy growth ending exactly at END (back = 0), in
+  // round tens of dollars. Fake data: no randomness, so tests are stable.
+  const tens = (n: number) => Math.round(n / 10) * 10
   const history: NetWorthHistory = {
-    from: daysAgo(now, HISTORY_DAYS - 1),
+    from: daysAgo(HISTORY_DAYS - 1),
     to: today,
     points: Array.from({ length: HISTORY_DAYS }, (_, i) => {
       const back = HISTORY_DAYS - 1 - i
       return {
-        date: daysAgo(now, back),
+        date: daysAgo(back),
         ...totals(
-          END.cash - back * 10,
-          END.investments - back * 40,
-          END.debt + (back % 6) * 25,
+          END.cash - tens(back * 8 + 300 * Math.sin(back / 5)),
+          END.investments - tens(back * 27 + 700 * Math.sin(back / 11)),
+          END.debt + (back % 30) * 25 + back * 3,
         ),
       }
     }),
   }
 
+  // Twelve months ending this month. This month's spending matches the
+  // category breakdown below, and the months vary a little.
+  const INCOME = [
+    4000, 4000, 4000, 4500, 4000, 4000, 4000, 4000, 4000, 4000, 4000, 4000,
+  ]
+  const SPENT = [
+    2950, 3100, 2870, 3300, 3050, 2900, 3450, 3150, 3000, 3250, 2980, 2760,
+  ]
   const summary: MonthlySummary = {
-    from: monthsAgo(now, 11),
-    to: monthsAgo(now, 0),
-    months: Array.from({ length: 12 }, (_, i) => {
-      const spent = 2900 + (i % 4) * 150
-      return {
-        month: monthsAgo(now, 11 - i),
-        income: money(4000),
-        expenses: money(-spent),
-        net: money(4000 - spent),
-      }
-    }),
+    from: monthsAgo(11),
+    to: thisMonth,
+    months: INCOME.map((income, i) => ({
+      month: monthsAgo(11 - i),
+      income: money(income),
+      expenses: money(-SPENT[i]),
+      net: money(income - SPENT[i]),
+    })),
   }
 
   const spendingFor = (level: 'top' | 'detailed'): SpendingByCategory => ({
-    from: `${monthsAgo(now, 0)}-01`,
+    from: `${thisMonth}-01`,
     to: today,
     level,
     total: money(-2760),
@@ -211,7 +212,7 @@ export function createDemoData(now: Date = new Date()) {
     ] as const
   ).map(([description, flow, amount, category, accountId], i) => ({
     id: `demo-txn-${pad(i + 1)}`,
-    date: daysAgo(now, i),
+    date: daysAgo(i),
     amount: money(amount),
     description,
     merchant: null,
@@ -290,8 +291,23 @@ export function createDemoClient(now?: Date): ApiClient {
   return {
     getAccounts: async () => data.accounts,
     getNetWorth: async () => data.netWorth,
-    getNetWorthHistory: async () => data.history,
-    getMonthlySummary: async () => data.summary,
+    getNetWorthHistory: async (o) => ({
+      ...data.history,
+      from: o?.from ?? data.history.from,
+      to: o?.to ?? data.history.to,
+      // ISO dates compare correctly as strings.
+      points: data.history.points.filter(
+        (p) => p.date >= (o?.from ?? '') && p.date <= (o?.to ?? '9999-12-31'),
+      ),
+    }),
+    getMonthlySummary: async (o) => ({
+      ...data.summary,
+      from: o?.from ?? data.summary.from,
+      to: o?.to ?? data.summary.to,
+      months: data.summary.months.filter(
+        (m) => m.month >= (o?.from ?? '') && m.month <= (o?.to ?? '9999-12'),
+      ),
+    }),
     getSpendingByCategory: async (o) => data.spendingFor(o?.level ?? 'top'),
     getTransactions: async (f: TransactionFilters = {}) => {
       const matching = data.transactions.filter(
