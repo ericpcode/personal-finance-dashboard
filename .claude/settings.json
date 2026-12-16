@@ -39,7 +39,8 @@
       "Bash(git reset --hard:*)",
       "Bash(npx drizzle-kit drop:*)",
       "Bash(npx drizzle-kit push:*)",
-      "Bash(psql:*)"
+      "Bash(psql:*)",
+      "Read(~/AppData/Local/plaid-tokens/**)"
     ]
   }
 }

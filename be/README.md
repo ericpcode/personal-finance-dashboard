@@ -12,19 +12,20 @@ Backend for the personal finance dashboard: Node + TypeScript (ESM), Express, an
 
 Run these from `be/`, or from the repo root with `npm --prefix be run <script>`.
 
-| Script                | What it does                                                       |
-| --------------------- | ------------------------------------------------------------------ |
-| `npm run dev`         | Start with reload (tsx watch)                                      |
-| `npm run build`       | Compile to `dist/`                                                 |
-| `npm run start`       | Run the compiled server                                            |
-| `npm run test`        | Run tests once with Vitest                                         |
-| `npm run lint`        | Lint with ESLint                                                   |
-| `npm run typecheck`   | Run TypeScript without emitting                                    |
-| `npm run format`      | Format with Prettier                                               |
-| `npm run db:generate` | Generate SQL migrations from `src/db/schema.ts` into `migrations/` |
-| `npm run db:migrate`  | Apply migrations to the database in `DATABASE_URL`                 |
+| Script                        | What it does                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `npm run dev`                 | Start with reload (tsx watch)                                                                        |
+| `npm run build`               | Compile to `dist/`                                                                                   |
+| `npm run start`               | Run the compiled server                                                                              |
+| `npm run test`                | Run tests once with Vitest                                                                           |
+| `npm run lint`                | Lint with ESLint                                                                                     |
+| `npm run typecheck`           | Run TypeScript without emitting                                                                      |
+| `npm run format`              | Format with Prettier                                                                                 |
+| `npm run db:generate`         | Generate SQL migrations from `src/db/schema.ts` into `migrations/`                                   |
+| `npm run db:migrate`          | Apply migrations to the database in `DATABASE_URL`                                                   |
+| `npm run import:plaid-tokens` | Load Plaid token files into `plaid_items`, encrypted (owner only; add `-- --dry-run` to check first) |
 
-drizzle-kit reads `DATABASE_URL` from the environment, so export it in your shell (or load `.env`) before running the `db:*` scripts.
+drizzle-kit reads `DATABASE_URL` from the environment, so export it in your shell (or load `.env`) before running the `db:*` scripts. `import:plaid-tokens` loads `be/.env` itself (Node's `--env-file`) and reads `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, and optionally `PLAID_TOKENS_DIR` from it. `be/.env` must exist, and variables already set in your shell take precedence over the file.
 
 ## Docker
 

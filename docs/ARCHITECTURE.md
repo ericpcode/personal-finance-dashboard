@@ -82,6 +82,16 @@ Plaid access tokens are encrypted before they are stored in `plaid_items.access_
 - Decryption fails on a wrong key, wrong AAD, tampered data, or a malformed or unknown-version payload. Errors and logs never include tokens, keys, or payloads.
 - **Losing the key** means stored tokens can't be decrypted: every institution must be re-linked through Plaid Link. Keep a backup of the key outside the repo.
 
+## Plaid token loader
+
+`npm --prefix be run import:plaid-tokens` (`be/scripts/importPlaidTokens.ts`) loads Plaid access tokens that were saved locally as JSON files into `plaid_items`. The owner runs it; Claude and tests never run it against real files or Neon.
+- **Source:** one JSON file per connection (`label`, `item_id`, `access_token`, `saved`) in `%LOCALAPPDATA%\plaid-tokens`, or `PLAID_TOKENS_DIR`. The directory is outside the repo.
+- **Per file:** validate with Zod, find or create a `plaid` institution named `label`, and insert a `plaid_items` row with `plaid_item_id = item_id`, `status = active`, and the token encrypted with `item_id` as AAD. The institution and item are written in one transaction.
+- **Idempotent:** an existing `plaid_item_id` is skipped, never overwritten.
+- **`--dry-run`:** validates every file and checks which items already exist (read-only), then reports counts without writing.
+- **Output:** labels, `inserted` / `skipped` / `invalid` (with the names of invalid fields), and counts only. Tokens, item IDs, payloads, keys, file contents, and raw error messages are never printed.
+- **Backup:** until an encrypted backup exists, the plaintext token files are the only backup of the tokens. Keep them, and keep them out of the repo and cloud sync. If both they and `TOKEN_ENCRYPTION_KEY` are lost, every institution must be re-linked.
+
 ## Repo structure
 ```
 personal-finance-dashboard/
