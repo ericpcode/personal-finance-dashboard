@@ -167,6 +167,14 @@ export const accounts = pgTable(
     type: accountType('type').notNull(),
     /** Last four digits only. Never store a full account number. */
     last4: varchar('last4', { length: 4 }),
+    /**
+     * Plaid's account_id, set only for accounts synced through Plaid. Manual
+     * and CSV-only accounts leave it null. Unique; Postgres treats nulls as
+     * distinct, so any number of accounts can leave it null. Not enforced by
+     * a check: "only under a plaid institution" needs the institutions table,
+     * and a check constraint can only see its own row.
+     */
+    plaidAccountId: text('plaid_account_id').unique(),
     isActive: boolean('is_active').notNull().default(true),
     ...timestamps,
   },
@@ -387,6 +395,8 @@ export const plaidItems = pgTable(
     institutionId: uuid('institution_id')
       .notNull()
       .references(() => institutions.id, { onDelete: 'restrict' }),
+    /** Plaid's item_id for this connection. */
+    plaidItemId: text('plaid_item_id').notNull().unique(),
     accessTokenEncrypted: text('access_token_encrypted').notNull(),
     syncCursor: text('sync_cursor'),
     status: plaidItemStatus('status').notNull().default('active'),
