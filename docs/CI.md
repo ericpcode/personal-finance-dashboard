@@ -4,25 +4,47 @@ One GitHub Actions workflow, `.github/workflows/ci.yml`, runs on every pull requ
 
 ## Jobs
 
-| Job (check name) | Runs when | What it does                                                                                                                                                                   |
-| ---------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Detect changes` | Always    | Lists the PR's changed files with `git diff --name-only` against the base branch and sets `fe` and `be` flags. On a push to `main`, both are true                              |
-| `Frontend`       | `fe` flag | In `fe/`: `npm ci`, lint, format check, typecheck, test, build                                                                                                                 |
-| `Backend`        | `be` flag | In `be/`, with a Postgres service (fake local credentials, same as `docker-compose.yml`): `npm ci`, lint, format check, typecheck, test, build, then the migration drift check |
-| `Docker build`   | `be` flag | `docker build` of `be/Dockerfile` with `be/` as the context. Nothing is pushed                                                                                                 |
-| `ci-passed`      | Always    | Fails if any other job failed or was cancelled; skipped jobs count as success. **This is the one check to require in branch protection**                                       |
+| Job (check name) | Runs when | What it does                                                                                                                                                                                                                                  |
+| ---------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Detect changes` | Always    | Lists the PR's changed files with `git diff --name-only` against the base branch and sets `fe` and `be` flags. On a push to `main`, both are true                                                                                             |
+| `Frontend`       | `fe` flag | In `fe/`: `npm ci`, lint, format check, typecheck, test, build                                                                                                                                                                                |
+| `Backend`        | `be` flag | In `be/`, with a Postgres service (fake local credentials, same as `docker-compose.yml`): `npm ci`, lint, format check, typecheck, test, build, then the migration drift check                                                                |
+| `Docker build`   | `be` flag | Tests and runs the Dockerfile check and the retry script, then `docker build` of `be/Dockerfile` (`be/` as the context) with the Node base image taken from Amazon's public registry, retrying registry errors (see below). Nothing is pushed |
+| `ci-passed`      | Always    | Fails if any other job failed or was cancelled; skipped jobs count as success. **This is the one check to require in branch protection**                                                                                                      |
 
 ## Which paths trigger which jobs
 
-| Changed files                                                                                                    | Frontend | Backend + Docker build |
-| ---------------------------------------------------------------------------------------------------------------- | -------- | ---------------------- |
-| `fe/**`                                                                                                          | yes      |                        |
-| `be/**`                                                                                                          |          | yes                    |
-| `.github/workflows/**`, any `.npmrc` (including `fe/.npmrc` and `be/.npmrc`), `.gitattributes`                   | yes      | yes                    |
-| Anything else: `docs/**`, `README.md`, `CLAUDE.md`, `.claude/**`, `.github/dependabot.yml`, `docker-compose.yml` |          |                        |
-| Push to `main` (safety net)                                                                                      | yes      | yes                    |
+| Changed files                                                                                                        | Frontend | Backend + Docker build |
+| -------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------- |
+| `fe/**`                                                                                                              | yes      |                        |
+| `be/**`                                                                                                              |          | yes                    |
+| `.github/workflows/**`, `.github/scripts/**`, any `.npmrc` (including `fe/.npmrc` and `be/.npmrc`), `.gitattributes` | yes      | yes                    |
+| Anything else: `docs/**`, `README.md`, `CLAUDE.md`, `.claude/**`, `.github/dependabot.yml`, `docker-compose.yml`     |          |                        |
+| Push to `main` (safety net)                                                                                          | yes      | yes                    |
 
 A docs-only PR runs only `Detect changes` and `ci-passed`, and `ci-passed` succeeds. On a PR, the checkout is the merge commit, so the diff against its first parent (the base branch tip) is exactly the PR's changes.
+
+## Docker build retries
+
+The Docker Hub registry rate-limits anonymous pulls per IP address, and GitHub's runners share IPs, so the build can fail with `429 Too Many Requests` (or `toomanyrequests`, `failed to authorize`) before it runs a single Dockerfile line. That says nothing about the code, so the build step retries.
+
+- **How:** `.github/scripts/docker-build-retry.sh` runs `docker build` up to 3 times, waiting 30 seconds and then 60 seconds between attempts. It is plain bash: no third-party action, no Docker Hub credentials, no secrets.
+- **Only registry and network errors are retried.** After a failed attempt, the script looks for specific phrases in that attempt's output: `toomanyrequests`, `too many requests`, `status 429`, `failed to authorize`, `oauth token`, `TLS handshake timeout`, `connection reset`, `i/o timeout`, `status 503`, and `503 Service Unavailable` (case-insensitive). Anything else, such as a Dockerfile mistake or a failing `npm ci`, fails at once instead of repeating the same error three times. The phrases are deliberately specific: a bare `429` or `503` would also match digits inside image hashes and timings.
+- **It fails clearly.** If all 3 attempts fail with registry errors, the job fails with `docker build failed after 3 attempts` and the exit status of the last `docker build`. The script reads docker's own exit status, not `tee`'s (the output is shown and saved through `tee`).
+- **Limit:** about 90 seconds of waiting won't outlast every rate limit, and it didn't outlast Docker Hub's block on the shared runner IPs, which is why CI now pulls the base image from a mirror (next section). If the job still fails with a registry error, re-run it later ("Re-run failed jobs"). Docker Hub credentials are not set up, on purpose.
+- **Tested:** `.github/scripts/docker-build-retry.test.sh` runs the script against a stub `docker` (success, retries, every pattern, no retry on other errors, and the exit-status rule) and runs as its own step before the build. Run it by hand with `bash .github/scripts/docker-build-retry.test.sh`.
+- **No `# syntax=` line:** `be/Dockerfile` doesn't start with `# syntax=docker/dockerfile:1`. It uses no feature that needs it, and the line made every build pull an extra `docker/dockerfile` image from Docker Hub. If a Dockerfile feature that needs it is added later (cache mounts, heredocs), restore it and expect that extra pull.
+
+## The Node base image build argument
+
+`be/Dockerfile` takes its base image from a build argument: `ARG NODE_IMAGE=node:26-slim` comes before the first `FROM`, and every stage starts with `FROM ${NODE_IMAGE} AS <stage>`. The default is the official image on Docker Hub, so `docker build be` and any deployment build pull exactly what they always did.
+
+CI overrides it: the `Docker build` step passes `--build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:26-slim`. That is the same official image (Docker's official-images program publishes it to Amazon's public registry; when this was set up, `node:26-slim` had the identical index digest on both registries). CI uses it because Docker Hub's rate limit applies per IP address and GitHub's runners share IPs, so even with retries the Docker Hub block outlasted the retry waits. The mirror needs no account, no secret, and no extra action.
+
+- **Build against another registry yourself:** `docker build --build-arg NODE_IMAGE=<registry>/<name>:<tag> be`.
+- **Keeping the two in step:** `.github/scripts/dockerfile-check.sh` runs in the job before the build, with no Docker and no network. It fails if the first Dockerfile instruction isn't `ARG NODE_IMAGE=<default>`, if any `FROM` names an image directly instead of `${NODE_IMAGE}`, or if the workflow doesn't pass `NODE_IMAGE` exactly once with the same image name and tag as the default (only the registry may differ). So bumping Node means changing the default and the workflow value together, or CI fails with a clear message. Its tests are `.github/scripts/dockerfile-check.test.sh`, which run as their own step.
+- **Why there is no CI build with the default:** building with the default image would pull from Docker Hub again, which is the dependency CI is avoiding. The static check covers the default instead, and the default has been built by hand.
+- **Risks that remain:** a floating tag can differ between registries for a short time when a new patch release is published, so the mirror can briefly lag Docker Hub. The mirror has its own anonymous limits, which are not Docker Hub's but are not unlimited. The retry loop still applies to it. If the mirror ever causes trouble, set the workflow value back to `node:26-slim`.
 
 ## Migration drift check
 
@@ -32,7 +54,7 @@ After the build, the `Backend` job runs `npm run db:generate` on the clean check
 
 - `permissions: contents: read` for the whole workflow, and `persist-credentials: false` on every checkout.
 - Concurrency: one group per pull request, and a new push cancels the superseded run. Pushes to `main` are never cancelled.
-- Only first-party actions (`actions/checkout`, `actions/setup-node`); no third-party actions. Any third-party action added later must be pinned to a full commit SHA with the version in a comment, for example `uses: owner/action@<40-character sha> # v1.2.3`.
+- Only first-party actions (`actions/checkout`, `actions/setup-node`); no third-party actions, and no new ones were added for the Docker retry. Any third-party action added later must be pinned to a full commit SHA with the version in a comment, for example `uses: owner/action@<40-character sha> # v1.2.3`.
 - Workflow expressions reach shell scripts through `env:`, not by being written into the script.
 
 ## Dependabot
