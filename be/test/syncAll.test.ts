@@ -548,3 +548,69 @@ describe('sync:all lock', () => {
     }
   })
 })
+
+describe('sync:all daily balance snapshots', () => {
+  const snapshotsFor = async (n: string) => {
+    const [account] = await db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(eq(accounts.plaidAccountId, `${acctPrefix}-${n}`))
+    if (!account) return []
+    return db
+      .select({
+        date: balanceSnapshots.date,
+        balance: balanceSnapshots.balance,
+      })
+      .from(balanceSnapshots)
+      .where(eq(balanceSnapshots.accountId, account.id))
+      .orderBy(balanceSnapshots.date)
+  }
+  const noon = new Date('2026-06-15T16:00:00Z')
+
+  it('writes one snapshot per account per day and updates it on a rerun', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    const options = { now: () => noon, timeZone: 'America/New_York' }
+
+    expect((await run(client, ['1'], options)).exitCode).toBe(0)
+    expect(await snapshotsFor('1')).toEqual([
+      { date: '2026-06-15', balance: '1234.56' },
+    ])
+
+    // The same day again: still one row. If the balance changed, the row is
+    // updated, not duplicated (simulated by editing it between runs).
+    await db
+      .update(balanceSnapshots)
+      .set({ balance: '1.00' })
+      .where(eq(balanceSnapshots.date, '2026-06-15'))
+    expect((await run(client, ['1'], options)).exitCode).toBe(0)
+    expect(await snapshotsFor('1')).toEqual([
+      { date: '2026-06-15', balance: '1234.56' },
+    ])
+
+    // The next day adds a second row.
+    const nextDay = new Date('2026-06-16T16:00:00Z')
+    await run(client, ['1'], { ...options, now: () => nextDay })
+    expect((await snapshotsFor('1')).map((r) => r.date)).toEqual([
+      '2026-06-15',
+      '2026-06-16',
+    ])
+  })
+
+  it('dates the snapshot by APP_TIMEZONE, not by UTC or the machine zone', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({ [tokenFor('1')]: 'ok' })
+    // 02:00 UTC on June 16 is still the evening of June 15 in New York.
+    const lateEvening = new Date('2026-06-16T02:00:00Z')
+    await run(client, ['1'], {
+      now: () => lateEvening,
+      timeZone: 'America/New_York',
+    })
+    expect((await snapshotsFor('1')).map((r) => r.date)).toEqual(['2026-06-15'])
+
+    await cleanup()
+    await makeItem('1')
+    await run(client, ['1'], { now: () => lateEvening, timeZone: 'UTC' })
+    expect((await snapshotsFor('1')).map((r) => r.date)).toEqual(['2026-06-16'])
+  })
+})

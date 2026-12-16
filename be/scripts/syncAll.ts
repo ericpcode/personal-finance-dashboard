@@ -91,6 +91,7 @@ async function main(): Promise<number> {
       decrypt: decryptToken,
       log,
       alert,
+      timeZone: env.APP_TIMEZONE,
     })
     return result.exitCode
   } finally {

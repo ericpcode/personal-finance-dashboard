@@ -59,7 +59,7 @@ describe('mapAccountType', () => {
     ['investment', 'ira', 'retirement'],
     ['investment', 'crypto exchange', 'crypto'],
     ['investment', null, 'brokerage'],
-    ['loan', 'mortgage', 'other'],
+    ['loan', 'mortgage', 'loan'],
     ['other', null, 'other'],
     ['something-new', 'whatever', 'other'],
   ])('%s / %s -> %s', (type, subtype, expected) => {

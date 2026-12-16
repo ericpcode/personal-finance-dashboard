@@ -71,6 +71,7 @@ async function main(): Promise<number> {
       decrypt: decryptToken,
       onlyInstitution: item,
       only,
+      timeZone: env.APP_TIMEZONE,
       log: (line) => console.log(line),
     })
     return summary.failed > 0 ? 1 : 0

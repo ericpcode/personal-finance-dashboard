@@ -6,7 +6,7 @@ Backend for the personal finance dashboard: Node + TypeScript (ESM), Express, an
 
 1. `npm install`
 2. Copy `.env.example` to `.env` and set `DATABASE_URL`. Never commit `.env`.
-3. `npm run dev`, then check `GET http://localhost:3000/health`.
+3. `npm run dev` (needs `DATABASE_URL`), then check `GET http://127.0.0.1:3000/health`. The read API is under `/api`: see `../docs/API.md`.
 
 ## Scripts
 
@@ -37,6 +37,8 @@ drizzle-kit reads `DATABASE_URL` from the environment, so export it in your shel
 `classify:run` loads `be/.env` itself and needs only `DATABASE_URL`. It prints counts only, and running it twice changes nothing the second time. See the Classification section of `docs/ARCHITECTURE.md`.
 
 `sync:plaid` also loads `be/.env` itself. It needs `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `PLAID_CLIENT_ID`, `PLAID_SECRET`, and `PLAID_ENV` (`sandbox` or `production`); the Plaid variables are optional for the server and CI. Accounts and balances always sync; `--only` limits the rest to transactions or to investments (holdings and trades), and combines with `--item`. A product that Plaid reports as not ready or not supported for an institution is skipped and named in the output. It prints only institution names, counts, and Plaid error codes, and exits 1 if any institution failed. If an investments response lists an account `/accounts/get` didn't return, it is created under the institution (or skipped if it can't be used); the output counts these and names only the Plaid type and subtype. Holdings keep one set of rows per day; trades are backfilled for 365 days the first time and re-fetched for 30 days after that. It syncs items with status `active` only; an item that needs a new login is marked `login_required` and skipped until it is re-linked and set back to `active`.
+
+The server needs `DATABASE_URL` and listens on `HOST` (default `127.0.0.1`) and `PORT`. It serves `/health` and the read-only API under `/api` (accounts, net worth and its history, monthly summary, spending by category, transactions, holdings). If `API_TOKEN` is set, `/api` requires `Authorization: Bearer <token>`; with `NODE_ENV=production` the token is required and the server won't start without it. `APP_TIMEZONE` (default `America/New_York`) decides what "today" and "this month" mean; the database stays UTC. See `docs/API.md` for every endpoint and example responses (fake data). `src/db/seed/fakeData.ts` holds the fake data for tests and demo mode; it refuses databases whose name doesn't contain `test`.
 
 `sync:all` loads `be/.env` itself and needs the same variables as `sync:plaid`; `DISCORD_WEBHOOK_URL` is optional. It runs `syncPlaid` (`src/plaid/sync.ts`) and `runClassification` (`src/jobs/classify.ts`) from `src/jobs/syncAll.ts`, with a Postgres advisory lock so only one run works at a time (a second exits 0). Transient Plaid errors (network, 429, 5xx) are retried up to 2 times per institution (`src/plaid/retry.ts`). It prints one counts-only line per step and never names institutions; when a run doesn't fully succeed it sends one generic alert through `src/alerts/discord.ts`. See "Scheduled sync" in `docs/DATABASE.md` for exit codes and a daily Task Scheduler example.
 

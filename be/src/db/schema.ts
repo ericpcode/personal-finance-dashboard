@@ -70,6 +70,7 @@ export const accountType = pgEnum('account_type', [
   'checking',
   'savings',
   'credit',
+  'loan',
   'brokerage',
   'retirement',
   'crypto',

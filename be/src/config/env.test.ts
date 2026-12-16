@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { loadEnv, requireDatabaseUrl, requirePlaidConfig } from './env.js'
+import {
+  loadEnv,
+  requireApiTokenInProduction,
+  requireDatabaseUrl,
+  requirePlaidConfig,
+} from './env.js'
 
 describe('loadEnv', () => {
   it('applies defaults', () => {
@@ -81,5 +86,53 @@ describe('Plaid config', () => {
       secret: 'fake-secret',
       env: 'sandbox',
     })
+  })
+})
+
+describe('HOST, APP_TIMEZONE, and API_TOKEN', () => {
+  it('defaults to loopback and New York time', () => {
+    const env = loadEnv({})
+    expect(env.HOST).toBe('127.0.0.1')
+    expect(env.APP_TIMEZONE).toBe('America/New_York')
+    expect(env.API_TOKEN).toBeUndefined()
+  })
+
+  it('accepts a real IANA zone and rejects anything else', () => {
+    expect(loadEnv({ APP_TIMEZONE: 'Asia/Tokyo' }).APP_TIMEZONE).toBe(
+      'Asia/Tokyo',
+    )
+    expect(() => loadEnv({ APP_TIMEZONE: 'Mars/Olympus' })).toThrow(
+      /APP_TIMEZONE/,
+    )
+  })
+
+  it('requires a long API_TOKEN when set, without echoing it', () => {
+    const short = 'short-secret-token'
+    let message = ''
+    try {
+      loadEnv({ API_TOKEN: short })
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toContain('API_TOKEN')
+    expect(message).not.toContain(short)
+    expect(loadEnv({ API_TOKEN: 'x'.repeat(32) }).API_TOKEN).toBe(
+      'x'.repeat(32),
+    )
+  })
+
+  it('requires API_TOKEN in production only', () => {
+    expect(() =>
+      requireApiTokenInProduction(loadEnv({ NODE_ENV: 'production' })),
+    ).toThrow(/API_TOKEN is not set/)
+    expect(
+      requireApiTokenInProduction(loadEnv({ NODE_ENV: 'development' })),
+    ).toBe(undefined)
+    const token = 'y'.repeat(40)
+    expect(
+      requireApiTokenInProduction(
+        loadEnv({ NODE_ENV: 'production', API_TOKEN: token }),
+      ),
+    ).toBe(token)
   })
 })

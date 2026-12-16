@@ -48,6 +48,8 @@ export interface SyncAllOptions {
   retry?: RetryOptions
   lockKey?: number
   now?: () => Date
+  /** APP_TIMEZONE: decides which day the balance snapshots belong to. */
+  timeZone?: string
   /** Limit to these Plaid item IDs and their accounts (tests stay isolated). */
   onlyPlaidItemIds?: string[]
 }
@@ -265,6 +267,7 @@ async function runLocked(
       decrypt: o.decrypt,
       onlyPlaidItemIds,
       now: o.now,
+      timeZone: o.timeZone,
       // Its lines name institutions: keep them out of this output.
       log: () => {},
     })

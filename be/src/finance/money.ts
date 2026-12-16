@@ -11,3 +11,13 @@ export function moneyToCents(value: string): number {
   if (!Number.isSafeInteger(cents)) throw new Error('Money value out of range')
   return m[1] && cents !== 0 ? -cents : cents
 }
+
+/** Integer cents to a numeric string with exactly 2 decimals ("-0.00" never). */
+export function centsToMoneyString(cents: number): string {
+  if (!Number.isSafeInteger(cents)) throw new Error('Invalid money amount')
+  const abs = BigInt(Math.abs(cents))
+  const sign = cents < 0 ? '-' : ''
+  const whole = abs / 100n
+  const frac = (abs % 100n).toString().padStart(2, '0')
+  return `${sign}${whole}.${frac}`
+}

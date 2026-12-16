@@ -17,11 +17,45 @@ function isValidKey(value: string): boolean {
   )
 }
 
+export const DEFAULT_APP_TIMEZONE = 'America/New_York'
+export const MIN_API_TOKEN_LENGTH = 32
+
+function isValidTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
+
 const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'test', 'production'])
     .default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
+  /** Interface the server listens on. Loopback by default. */
+  HOST: z.string().min(1).default('127.0.0.1'),
+  /**
+   * IANA time zone used only to bucket a timestamp into a day or month
+   * ("today", "this month", the day a snapshot belongs to). The database
+   * stays UTC, and plain date columns are used as stored.
+   */
+  APP_TIMEZONE: z
+    .string()
+    .default(DEFAULT_APP_TIMEZONE)
+    .refine(isValidTimeZone, { message: 'must be an IANA time zone name' }),
+  /**
+   * Bearer token for /api. Optional here (and in tests); required when
+   * NODE_ENV=production (see requireApiTokenInProduction). At least 32
+   * characters. Never printed.
+   */
+  API_TOKEN: z
+    .string()
+    .min(MIN_API_TOKEN_LENGTH, {
+      message: `must be at least ${MIN_API_TOKEN_LENGTH} characters`,
+    })
+    .optional(),
   DATABASE_URL: z.url().optional(),
   /**
    * Base64 key for Plaid access token encryption (security/tokenCrypto.ts).
@@ -158,4 +192,15 @@ export function requirePgDockerImage(env: Env): string {
     )
   }
   return image
+}
+
+/**
+ * Return API_TOKEN (or undefined if unset). In production a token is
+ * required: throw, naming the variable only, so startup fails.
+ */
+export function requireApiTokenInProduction(env: Env): string | undefined {
+  if (env.NODE_ENV === 'production' && !env.API_TOKEN) {
+    throw new Error('API_TOKEN is not set (required when NODE_ENV=production)')
+  }
+  return env.API_TOKEN
 }

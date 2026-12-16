@@ -6,11 +6,16 @@
  * floats.
  */
 import type { Plaid } from 'plaid'
+import { centsToMoneyString } from '../finance/money.js'
+
+// Re-exported: callers and tests import it from here.
+export { centsToMoneyString }
 
 export type AccountTypeValue =
   | 'checking'
   | 'savings'
   | 'credit'
+  | 'loan'
   | 'brokerage'
   | 'retirement'
   | 'crypto'
@@ -19,16 +24,6 @@ export type AccountTypeValue =
 /** Plaid decimal number to integer cents. */
 export function plaidNumberToCents(value: number): number {
   return Math.round(value * 100)
-}
-
-/** Integer cents to a numeric string with exactly 2 decimals ("-0.00" never). */
-export function centsToMoneyString(cents: number): string {
-  if (!Number.isSafeInteger(cents)) throw new Error('Invalid money amount')
-  const abs = BigInt(Math.abs(cents))
-  const sign = cents < 0 ? '-' : ''
-  const whole = abs / 100n
-  const frac = (abs % 100n).toString().padStart(2, '0')
-  return `${sign}${whole}.${frac}`
 }
 
 /** Plaid reports money out as positive; we store money out as negative. */
@@ -78,6 +73,8 @@ export function mapAccountType(
       return SAVINGS_SUBTYPES.has(sub) ? 'savings' : 'checking'
     case 'credit':
       return 'credit'
+    case 'loan':
+      return 'loan'
     case 'investment':
     case 'brokerage':
       if (sub === 'crypto exchange') return 'crypto'
