@@ -8,10 +8,12 @@
  * turned into "123.00" strings by money()). This is not app logic: the real
  * UI never computes with money.
  */
+import { ApiError } from '@/api/errors.ts'
 import type { ApiClient, TransactionFilters } from '@/api/types.ts'
 import { addDays, addMonths, dateInZone, monthInZone } from '@/lib/time.ts'
 import type {
   AccountsResponse,
+  CategoriesResponse,
   Holdings,
   MonthlySummary,
   NetWorth,
@@ -21,10 +23,10 @@ import type {
 } from '@/api/schemas.ts'
 
 const money = (dollars: number): string => `${dollars}.00`
-const pad = (n: number): string => String(n).padStart(2, '0')
 
 // Dates and months use the same APP_TIMEZONE helpers as the real app, so demo
 // mode and real mode agree on which month it is.
+
 // Fake accounts. Whole dollars; the buckets below add up by construction.
 const ACCOUNTS = [
   {
@@ -82,6 +84,32 @@ const ACCOUNTS = [
     bucket: 'credit_debt',
   },
 ] as const
+
+// Fake categories, in the order the real /api/categories returns them: each
+// top-level category (by name) followed by its children.
+const CATEGORIES = [
+  { id: 'demo-cat-food', name: 'Food and Drink', parent: null },
+  { id: 'demo-cat-dining', name: 'Dining', parent: 'demo-cat-food' },
+  { id: 'demo-cat-groceries', name: 'Groceries', parent: 'demo-cat-food' },
+  { id: 'demo-cat-housing', name: 'Housing', parent: null },
+  { id: 'demo-cat-rent', name: 'Rent', parent: 'demo-cat-housing' },
+  { id: 'demo-cat-utilities', name: 'Utilities', parent: 'demo-cat-housing' },
+  { id: 'demo-cat-income', name: 'Income', parent: null },
+  { id: 'demo-cat-paycheck', name: 'Paycheck', parent: 'demo-cat-income' },
+  { id: 'demo-cat-shopping', name: 'Shopping', parent: null },
+  { id: 'demo-cat-transport', name: 'Transport', parent: null },
+] as const
+
+const categoryName = (id: string | null) =>
+  CATEGORIES.find((c) => c.id === id)?.name ?? null
+const parentOf = (id: string) =>
+  CATEGORIES.find((c) => c.id === id)?.parent ?? null
+
+// About 150 fake transactions: this many days back from today.
+const TRANSACTION_DAYS = 140
+const LONG_DESCRIPTION =
+  'DEMO VERY LONG MERCHANT DESCRIPTION WITH STORE NUMBER 000123 AND REFERENCE ' +
+  'CODE ABCDEF123456 ONLINE PURCHASE ORDER 987654 FREE SHIPPING EXAMPLE ONLY'
 
 // cash 12500, investments 48000, credit_debt -4250.
 const END = { cash: 12500, investments: 48000, debt: -4250 }
@@ -172,59 +200,249 @@ export function createDemoData(now: Date = new Date()) {
     })),
   }
 
-  const spendingFor = (level: 'top' | 'detailed'): SpendingByCategory => ({
-    from: `${thisMonth}-01`,
-    to: today,
-    level,
-    total: money(-2760),
-    categories: [
-      { name: 'Housing', count: 1, amount: -1500 },
-      { name: 'Groceries', count: 9, amount: -520 },
-      { name: 'Dining', count: 7, amount: -310 },
-      { name: 'Utilities', count: 3, amount: -210 },
-      { name: 'Transport', count: 5, amount: -180 },
-      { name: 'Uncategorized', count: 2, amount: -40 },
-    ].map(({ name, count, amount }) => ({
-      category_id:
-        name === 'Uncategorized' ? null : `demo-cat-${name.toLowerCase()}`,
-      name,
-      parent_id: null,
-      parent_name: null,
-      transactions: count,
-      amount: money(amount),
-    })),
-  })
+  // This month's spending, matching the 2760 total in the monthly summary.
+  const spendingFor = (level: 'top' | 'detailed'): SpendingByCategory => {
+    const rows =
+      level === 'top'
+        ? [
+            {
+              id: 'demo-cat-housing',
+              name: 'Housing',
+              count: 4,
+              amount: -1710,
+            },
+            {
+              id: 'demo-cat-food',
+              name: 'Food and Drink',
+              count: 16,
+              amount: -830,
+            },
+            {
+              id: 'demo-cat-transport',
+              name: 'Transport',
+              count: 5,
+              amount: -180,
+            },
+            { id: null, name: 'Uncategorized', count: 2, amount: -40 },
+          ]
+        : [
+            { id: 'demo-cat-rent', name: 'Rent', count: 1, amount: -1500 },
+            {
+              id: 'demo-cat-groceries',
+              name: 'Groceries',
+              count: 9,
+              amount: -520,
+            },
+            { id: 'demo-cat-dining', name: 'Dining', count: 7, amount: -310 },
+            {
+              id: 'demo-cat-utilities',
+              name: 'Utilities',
+              count: 3,
+              amount: -210,
+            },
+            {
+              id: 'demo-cat-transport',
+              name: 'Transport',
+              count: 5,
+              amount: -180,
+            },
+            { id: null, name: 'Uncategorized', count: 2, amount: -40 },
+          ]
+    return {
+      from: `${thisMonth}-01`,
+      to: today,
+      level,
+      total: money(-2760),
+      categories: rows.map(({ id, name, count, amount }) => {
+        const parent = id && level === 'detailed' ? parentOf(id) : null
+        return {
+          category_id: id,
+          name,
+          parent_id: parent,
+          parent_name: categoryName(parent),
+          transactions: count,
+          amount: money(amount),
+        }
+      }),
+    }
+  }
 
-  const transactions: TransactionsPage['items'] = (
-    [
-      ['DEMO PAYROLL', 'income', 4000, 'Income', 'demo-checking'],
-      ['DEMO LANDLORD', 'expense', -1500, 'Housing', 'demo-checking'],
-      ['DEMO GROCERY STORE', 'expense', -85, 'Groceries', 'demo-card'],
-      ['DEMO COFFEE SHOP', 'expense', -10, 'Dining', 'demo-card'],
-      ['DEMO ELECTRIC CO', 'expense', -90, 'Utilities', 'demo-checking'],
-      ['DEMO TRANSIT PASS', 'expense', -60, 'Transport', 'demo-card'],
-      ['DEMO RESTAURANT', 'expense', -45, 'Dining', 'demo-card'],
-      ['TRANSFER TO SAVINGS', 'transfer', -500, null, 'demo-checking'],
-      ['TRANSFER FROM CHECKING', 'transfer', 500, null, 'demo-savings'],
-      ['DEMO ONLINE STORE', 'expense', -40, null, 'demo-card'],
-      ['DEMO GROCERY STORE', 'expense', -70, 'Groceries', 'demo-card'],
-      ['DEMO REFUND', 'expense', 25, 'Groceries', 'demo-card'],
-    ] as const
-  ).map(([description, flow, amount, category, accountId], i) => ({
-    id: `demo-txn-${pad(i + 1)}`,
-    date: daysAgo(i),
-    amount: money(amount),
-    description,
-    merchant: null,
-    account_id: accountId,
-    account_name:
-      ACCOUNTS.find((a) => a.id === accountId)?.name ?? 'Demo Account',
-    category_id: category ? `demo-cat-${category.toLowerCase()}` : null,
-    category_name: category,
-    category_source: category ? 'rule' : null,
-    flow_type: flow,
-    pending: i === 0,
-  }))
+  const categories: CategoriesResponse = {
+    categories: CATEGORIES.map((c) => ({
+      id: c.id,
+      name: c.name,
+      parent_id: c.parent,
+    })),
+  }
+
+  // Generated oldest to newest so ids rise with time; then reversed into the
+  // API's order (date descending, then id descending). Deterministic.
+  type TxnSeed = {
+    description: string
+    flow: 'income' | 'expense' | 'transfer'
+    amount: number
+    category: string | null
+    account: string
+    pending?: boolean
+  }
+  const GROCERIES = [-62, -85, -48, -110, -73]
+  const DINING = [-14, -32, -9, -58, -21]
+  const seeds: { back: number; seed: TxnSeed }[] = []
+  const add = (back: number, seed: TxnSeed) => seeds.push({ back, seed })
+  for (let back = TRANSACTION_DAYS - 1; back >= 0; back--) {
+    if (back % 14 === 6) {
+      add(back, {
+        description: 'DEMO PAYROLL',
+        flow: 'income',
+        amount: 2000,
+        category: 'demo-cat-paycheck',
+        account: 'demo-checking',
+      })
+    }
+    if (back % 30 === 3) {
+      add(back, {
+        description: 'DEMO LANDLORD',
+        flow: 'expense',
+        amount: -1500,
+        category: 'demo-cat-rent',
+        account: 'demo-checking',
+      })
+    }
+    if (back % 30 === 10) {
+      add(back, {
+        description: 'DEMO ELECTRIC CO',
+        flow: 'expense',
+        amount: -90,
+        category: 'demo-cat-utilities',
+        account: 'demo-checking',
+      })
+    }
+    if (back % 30 === 15) {
+      // A card payment: both legs are transfers, so neither is spending.
+      add(back, {
+        description: 'DEMO CARD PAYMENT',
+        flow: 'transfer',
+        amount: -400,
+        category: null,
+        account: 'demo-checking',
+      })
+      add(back, {
+        description: 'DEMO PAYMENT RECEIVED',
+        flow: 'transfer',
+        amount: 400,
+        category: null,
+        account: 'demo-card',
+      })
+    }
+    if (back % 45 === 20) {
+      add(back, {
+        description: 'TRANSFER TO SAVINGS',
+        flow: 'transfer',
+        amount: -500,
+        category: null,
+        account: 'demo-checking',
+      })
+      add(back, {
+        description: 'TRANSFER FROM CHECKING',
+        flow: 'transfer',
+        amount: 500,
+        category: null,
+        account: 'demo-savings',
+      })
+    }
+    if (back % 3 === 0) {
+      add(back, {
+        description: 'DEMO GROCERY STORE',
+        flow: 'expense',
+        amount: GROCERIES[(back / 3) % 5],
+        category: 'demo-cat-groceries',
+        account: 'demo-card',
+      })
+    }
+    if (back % 4 === 1) {
+      add(back, {
+        description: 'DEMO RESTAURANT',
+        flow: 'expense',
+        amount: DINING[back % 5],
+        category: 'demo-cat-dining',
+        account: 'demo-card',
+      })
+    }
+    if (back % 9 === 2) {
+      add(back, {
+        description: 'DEMO TRANSIT PASS',
+        flow: 'expense',
+        amount: -60,
+        category: 'demo-cat-transport',
+        account: 'demo-card',
+      })
+    }
+    if (back % 13 === 4) {
+      // No category.
+      add(back, {
+        description: 'DEMO ONLINE STORE',
+        flow: 'expense',
+        amount: -35,
+        category: null,
+        account: 'demo-card',
+      })
+    }
+    if (back % 29 === 7) {
+      add(back, {
+        description: 'DEMO MISC DEPOSIT',
+        flow: 'income',
+        amount: 120,
+        category: null,
+        account: 'demo-checking',
+      })
+    }
+    if (back % 41 === 5) {
+      // A refund: a positive expense.
+      add(back, {
+        description: 'DEMO GROCERY REFUND',
+        flow: 'expense',
+        amount: 25,
+        category: 'demo-cat-groceries',
+        account: 'demo-card',
+      })
+    }
+    if (back === 100) {
+      add(back, {
+        description: LONG_DESCRIPTION,
+        flow: 'expense',
+        amount: -75,
+        category: 'demo-cat-shopping',
+        account: 'demo-card',
+      })
+    }
+    if (back === 0) {
+      add(back, {
+        description: 'DEMO COFFEE SHOP',
+        flow: 'expense',
+        amount: -6,
+        category: 'demo-cat-dining',
+        account: 'demo-card',
+        pending: true,
+      })
+    }
+  }
+  const transactions: TransactionsPage['items'] = seeds
+    .map(({ back, seed }, i) => ({
+      id: `demo-txn-${String(i + 1).padStart(4, '0')}`,
+      date: daysAgo(back),
+      amount: money(seed.amount),
+      description: seed.description,
+      merchant: null,
+      account_id: seed.account,
+      account_name:
+        ACCOUNTS.find((a) => a.id === seed.account)?.name ?? 'Demo Account',
+      category_id: seed.category,
+      category_name: categoryName(seed.category),
+      category_source: seed.category ? ('rule' as const) : null,
+      flow_type: seed.flow,
+      pending: seed.pending ?? false,
+    }))
+    .reverse()
 
   const position = (
     symbol: string,
@@ -280,6 +498,7 @@ export function createDemoData(now: Date = new Date()) {
     history,
     summary,
     spendingFor,
+    categories,
     transactions,
     holdings,
   }
@@ -290,6 +509,7 @@ export function createDemoClient(now?: Date): ApiClient {
   const data = createDemoData(now)
   return {
     getAccounts: async () => data.accounts,
+    getCategories: async () => data.categories,
     getNetWorth: async () => data.netWorth,
     getNetWorthHistory: async (o) => ({
       ...data.history,
@@ -310,10 +530,24 @@ export function createDemoClient(now?: Date): ApiClient {
     }),
     getSpendingByCategory: async (o) => data.spendingFor(o?.level ?? 'top'),
     getTransactions: async (f: TransactionFilters = {}) => {
+      // Like the real API, a category and "uncategorized" can't be combined.
+      if (f.uncategorized && f.categoryId) throw new ApiError('bad_request')
+      if (f.from && f.to && f.from > f.to) throw new ApiError('bad_request')
       const matching = data.transactions.filter(
         (t) =>
           (!f.flowType || t.flow_type === f.flowType) &&
-          (!f.accountId || t.account_id === f.accountId),
+          (!f.accountId || t.account_id === f.accountId) &&
+          // ISO dates compare correctly as strings.
+          (!f.from || t.date >= f.from) &&
+          (!f.to || t.date <= f.to) &&
+          // A top-level category also matches its children.
+          (!f.categoryId ||
+            t.category_id === f.categoryId ||
+            (t.category_id !== null &&
+              parentOf(t.category_id) === f.categoryId)) &&
+          // No category, and not a transfer.
+          (!f.uncategorized ||
+            (t.category_id === null && t.flow_type !== 'transfer')),
       )
       const limit = f.limit ?? 50
       // The cursor is the id of the last item already returned.

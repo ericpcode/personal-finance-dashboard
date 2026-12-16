@@ -1,0 +1,438 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TransactionsPage } from '@/api/schemas.ts'
+import { jsonResponse } from '@/test/fixtures.ts'
+import { mockFetch, paramsOf, renderApp } from '@/test/render.tsx'
+
+const TOKEN = 'fake-token-for-tests-0123456789abcdef0123'
+type Txn = TransactionsPage['items'][number]
+
+// Noon in New York on 2026-06-15.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-06-15T16:00:00Z'))
+})
+afterEach(() => vi.useRealTimers())
+
+const ACCOUNTS = {
+  accounts: [
+    {
+      id: 'acc-1',
+      name: 'Test Checking',
+      type: 'checking',
+      institution: 'Test Bank',
+      last4: '1111',
+      is_active: true,
+      balance: '1.00',
+      balance_as_of: '2026-06-15',
+      bucket: 'cash',
+    },
+    {
+      id: 'acc-2',
+      name: 'Test Card',
+      type: 'credit',
+      institution: 'Test Bank',
+      last4: null,
+      is_active: true,
+      balance: '-1.00',
+      balance_as_of: '2026-06-15',
+      bucket: 'credit_debt',
+    },
+  ],
+}
+const CATEGORIES = {
+  categories: [
+    { id: 'cat-food', name: 'Food', parent_id: null },
+    { id: 'cat-dining', name: 'Dining', parent_id: 'cat-food' },
+    { id: 'cat-rent', name: 'Rent', parent_id: null },
+  ],
+}
+
+function txn(n: number, extra: Partial<Txn> = {}): Txn {
+  return {
+    id: `t-${String(n).padStart(3, '0')}`,
+    date: '2026-06-10',
+    amount: '-12.50',
+    description: `FAKE SHOP ${n}`,
+    merchant: null,
+    account_id: 'acc-1',
+    account_name: 'Test Checking',
+    category_id: 'cat-dining',
+    category_name: 'Dining',
+    category_source: 'rule',
+    flow_type: 'expense',
+    pending: false,
+    ...extra,
+  }
+}
+
+type Handler = (params: Record<string, string>) => Response
+/** A fake API. `onTransactions` decides each /api/transactions answer. */
+function fakeApi(onTransactions: Handler) {
+  return mockFetch((url) => {
+    const path = url.split('?')[0]
+    if (path === '/api/accounts') return jsonResponse(ACCOUNTS)
+    if (path === '/api/categories') return jsonResponse(CATEGORIES)
+    if (path === '/api/transactions') return onTransactions(paramsOf(url))
+    return jsonResponse({}, 404)
+  })
+}
+const page = (items: Txn[], next: string | null = null) =>
+  jsonResponse({ items, next_cursor: next })
+
+const txnCalls = (m: ReturnType<typeof fakeApi>) =>
+  m.mock.calls
+    .map(([u]) => String(u))
+    .filter((u) => u.split('?')[0] === '/api/transactions')
+    .map(paramsOf)
+
+const open = (query = '') =>
+  renderApp({ token: TOKEN, route: `/transactions${query}` })
+
+describe('Transactions page: table', () => {
+  it('renders an accessible table with headers, caption and row headers', async () => {
+    fakeApi(() => page([txn(1), txn(2)]))
+    open()
+    const table = await screen.findByRole('table', {
+      name: 'Transactions, newest first',
+    })
+    const headers = within(table)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent)
+    expect(headers).toEqual([
+      'Date',
+      'Description',
+      'Account',
+      'Category',
+      'Amount',
+    ])
+    expect(within(table).getAllByRole('rowheader')).toHaveLength(2)
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+  })
+
+  it('shows Pending and Refund as words, and transfers as muted with a label', async () => {
+    fakeApi(() =>
+      page([
+        txn(1, { pending: true }),
+        txn(2, { amount: '9.00', description: 'FAKE REFUND' }),
+        txn(3, {
+          flow_type: 'transfer',
+          category_id: null,
+          category_name: null,
+          description: 'FAKE TRANSFER',
+        }),
+        txn(4, { category_id: null, category_name: null }),
+      ]),
+    )
+    open()
+    const rows = await screen.findAllByRole('row')
+    const byText = (t: string) => rows.find((r) => r.textContent?.includes(t))!
+    expect(within(byText('FAKE SHOP 1')).getByText('Pending')).toBeVisible()
+    expect(within(byText('FAKE REFUND')).getByText('Refund')).toBeVisible()
+    const transfer = byText('FAKE TRANSFER')
+    expect(within(transfer).getByText('Transfer')).toBeVisible()
+    expect(transfer.className).toContain('text-muted-foreground')
+    expect(
+      within(byText('FAKE SHOP 4')).getByText('Uncategorized'),
+    ).toBeVisible()
+    // A transfer is not "Uncategorized": it has its own label.
+    expect(within(transfer).queryByText('Uncategorized')).toBeNull()
+  })
+
+  it('keeps the sign: a visible minus for money out, none for money in', async () => {
+    fakeApi(() =>
+      page([
+        txn(1, { amount: '-12.50' }),
+        txn(2, { amount: '3000.00', flow_type: 'income' }),
+      ]),
+    )
+    open()
+    const rows = await screen.findAllByRole('row')
+    const out = rows.find((r) => r.textContent?.includes('FAKE SHOP 1'))!
+    const into = rows.find((r) => r.textContent?.includes('FAKE SHOP 2'))!
+    expect(out.textContent).toMatch(/[-−]\$12\.50/)
+    expect(into.textContent).toContain('$3,000.00')
+    expect(into.textContent).not.toMatch(/[-−]\$3,000/)
+  })
+})
+
+describe('Transactions page: pagination', () => {
+  it('appends pages with Load more and stops when the cursor ends', async () => {
+    const m = fakeApi((p) =>
+      p.cursor === 'c1' ? page([txn(3)], null) : page([txn(1), txn(2)], 'c1'),
+    )
+    open()
+    expect(await screen.findByText('2 transactions loaded')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(
+      await screen.findByText('3 transactions loaded. No more transactions.'),
+    ).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(screen.getAllByRole('rowheader')).toHaveLength(3)
+    // The second request carried the cursor from the first.
+    expect(txnCalls(m).map((p) => p.cursor)).toEqual([undefined, 'c1'])
+    // Never a computed total.
+    expect(screen.queryByText(/of \d+/)).toBeNull()
+  })
+
+  it('does not load anything by itself (no auto-scroll)', async () => {
+    const m = fakeApi(() => page([txn(1)], 'more'))
+    open()
+    await screen.findByText('1 transaction loaded')
+    expect(txnCalls(m)).toHaveLength(1)
+  })
+
+  it('shows an error with Try again when the next page fails', async () => {
+    let calls = 0
+    fakeApi((p) => {
+      calls++
+      if (p.cursor) return jsonResponse({}, 500)
+      return page([txn(1)], 'c1')
+    })
+    open()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Load more' }),
+    )
+    const alert = await screen.findByText(
+      'More transactions could not be loaded.',
+    )
+    expect(alert).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible()
+    // The first page stays on screen.
+    expect(screen.getAllByRole('rowheader')).toHaveLength(1)
+    expect(calls).toBe(2)
+  })
+})
+
+describe('Transactions page: filters and the URL', () => {
+  it('turns filters in the URL into API parameters (presets resolved in the app time zone)', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open('?range=30d&account=acc-2&category=cat-dining&flow=expense')
+    await screen.findByRole('table')
+    expect(txnCalls(m)[0]).toEqual({
+      limit: '50',
+      from: '2026-05-17',
+      to: '2026-06-15',
+      account_id: 'acc-2',
+      category_id: 'cat-dining',
+      flow_type: 'expense',
+    })
+  })
+
+  it('sends uncategorized=true, never with a category id', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open('?category=uncategorized')
+    await screen.findByRole('table')
+    const params = txnCalls(m)[0]
+    expect(params.uncategorized).toBe('true')
+    expect(params.category_id).toBeUndefined()
+    expect(
+      screen.getByText('Uncategorized leaves out transfers.'),
+    ).toBeVisible()
+  })
+
+  it('choosing a category replaces Uncategorized, and the other way round', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open()
+    await screen.findByRole('table')
+    const select = screen.getByLabelText('Category')
+    await userEvent.selectOptions(select, 'uncategorized')
+    await waitFor(() => expect(txnCalls(m).at(-1)?.uncategorized).toBe('true'))
+    expect(txnCalls(m).at(-1)?.category_id).toBeUndefined()
+    await userEvent.selectOptions(select, 'cat-rent')
+    await waitFor(() =>
+      expect(txnCalls(m).at(-1)?.category_id).toBe('cat-rent'),
+    )
+    expect(txnCalls(m).at(-1)?.uncategorized).toBeUndefined()
+    expect(select).toHaveValue('cat-rent')
+    expect(screen.queryByText('Uncategorized leaves out transfers.')).toBeNull()
+    // No request ever carried both.
+    expect(txnCalls(m).some((p) => p.category_id && p.uncategorized)).toBe(
+      false,
+    )
+  })
+
+  it('lists categories as a tree and accounts with their last digits', async () => {
+    fakeApi(() => page([txn(1)]))
+    open()
+    await screen.findByRole('table')
+    const category = screen.getByLabelText('Category')
+    await waitFor(() =>
+      expect(
+        within(category).getByRole('group', { name: 'Food' }),
+      ).toBeVisible(),
+    )
+    const group = within(category).getByRole('group', { name: 'Food' })
+    expect(
+      within(group)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['All Food', 'Dining'])
+    expect(within(category).getByRole('option', { name: 'Rent' })).toBeVisible()
+    expect(
+      await within(screen.getByLabelText('Account')).findByRole('option', {
+        name: 'Test Checking ••1111',
+      }),
+    ).toBeVisible()
+  })
+
+  it('ignores invalid URL values and never echoes them', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open('?range=forever&flow=<b>x</b>&account=bad%20id&category=%3Cscript%3E')
+    await screen.findByRole('table')
+    expect(txnCalls(m)[0]).toEqual({ limit: '50' })
+    expect(document.body.innerHTML).not.toContain('<script>')
+    expect(screen.queryByText(/forever/)).toBeNull()
+  })
+
+  it('a changed filter shows in the controls, and Clear filters resets them', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open()
+    await screen.findByRole('table')
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'income')
+    await waitFor(() => expect(txnCalls(m).at(-1)?.flow_type).toBe('income'))
+    expect(screen.getByLabelText('Type')).toHaveValue('income')
+    // Clear filters returns to the unfiltered request.
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(screen.getByLabelText('Type')).toHaveValue(''))
+    // The unfiltered rows were already cached, so no new request is needed.
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeDisabled()
+    expect(screen.getByText('FAKE SHOP 1')).toBeVisible()
+  })
+
+  it('changing a filter starts again from the first page (no stale cursor)', async () => {
+    const m = fakeApi((p) =>
+      p.cursor ? page([txn(3)]) : page([txn(1), txn(2)], 'c1'),
+    )
+    open()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Load more' }),
+    )
+    await screen.findByText(/3 transactions loaded/)
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'expense')
+    await waitFor(() => expect(txnCalls(m).at(-1)?.flow_type).toBe('expense'))
+    expect(txnCalls(m).at(-1)?.cursor).toBeUndefined()
+    await screen.findByText('2 transactions loaded')
+  })
+
+  it('keeps the old rows on screen (dimmed) until the new first page arrives', async () => {
+    let release: (r: Response) => void = () => {}
+    fakeApi((p) =>
+      p.flow_type === 'income'
+        ? (new Promise<Response>((r) => (release = r)) as unknown as Response)
+        : page([txn(1)]),
+    )
+    open()
+    await screen.findByText('FAKE SHOP 1')
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'income')
+    // Still showing the previous rows, marked busy.
+    await waitFor(() =>
+      expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true'),
+    )
+    expect(screen.getByText('FAKE SHOP 1')).toBeVisible()
+    release(page([txn(9, { flow_type: 'income', description: 'FAKE PAY' })]))
+    expect(await screen.findByText('FAKE PAY')).toBeVisible()
+    expect(screen.queryByText('FAKE SHOP 1')).toBeNull()
+    expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('custom range: shows date inputs, sends both dates, and blocks a backwards range', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open('?range=custom&from=2026-03-01&to=2026-03-31')
+    await screen.findByRole('table')
+    expect(txnCalls(m)[0]).toMatchObject({
+      from: '2026-03-01',
+      to: '2026-03-31',
+    })
+    expect(screen.getByLabelText('From')).toHaveValue('2026-03-01')
+    expect(screen.getByLabelText('To')).toHaveValue('2026-03-31')
+  })
+
+  it('does not request a backwards custom range and says so', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open('?range=custom&from=2026-04-01&to=2026-03-01')
+    expect(
+      await screen.findByText(/start date is after the end date/),
+    ).toBeVisible()
+    expect(txnCalls(m)).toHaveLength(0)
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('collapses filters behind a toggle button on phones', async () => {
+    fakeApi(() => page([txn(1)]))
+    open('?flow=income')
+    await screen.findByRole('table')
+    const toggle = screen.getByRole('button', { name: 'Filters (1)' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      document.getElementById(toggle.getAttribute('aria-controls')!),
+    ).toHaveClass('grid')
+  })
+})
+
+describe('Transactions page: states', () => {
+  it('shows skeleton rows with no digits while loading', async () => {
+    fakeApi(() => new Promise<Response>(() => {}) as unknown as Response)
+    open()
+    const loading = await screen.findByRole('status', {
+      name: 'Loading transactions',
+    })
+    expect(loading.textContent).toBe('')
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('shows an error with Retry, and Retry loads the rows', async () => {
+    let fail = true
+    const m = fakeApi(() => (fail ? jsonResponse({}, 500) : page([txn(1)])))
+    open()
+    expect(
+      await screen.findByText('Transactions could not be loaded.'),
+    ).toBeVisible()
+    fail = false
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('FAKE SHOP 1')).toBeVisible()
+    expect(txnCalls(m)).toHaveLength(2)
+  })
+
+  it('filtered-empty offers Clear filters', async () => {
+    const m = fakeApi((p) => (p.flow_type ? page([]) : page([txn(1)])))
+    open('?flow=income')
+    expect(
+      await screen.findByText('No transactions match these filters.'),
+    ).toBeVisible()
+    const clear = screen
+      .getAllByRole('button', { name: 'Clear filters' })
+      .find((b) => !b.hasAttribute('disabled'))!
+    await userEvent.click(clear)
+    expect(await screen.findByText('FAKE SHOP 1')).toBeVisible()
+    expect(txnCalls(m).at(-1)?.flow_type).toBeUndefined()
+  })
+
+  it('no transactions at all is a different message from filtered-empty', async () => {
+    fakeApi(() => page([]))
+    open()
+    expect(await screen.findByText(/No transactions yet/)).toBeVisible()
+    expect(
+      screen.queryByText('No transactions match these filters.'),
+    ).toBeNull()
+  })
+
+  it('still works when the account and category lists fail', async () => {
+    mockFetch((url) => {
+      const path = url.split('?')[0]
+      if (path === '/api/transactions') return page([txn(1)])
+      return jsonResponse({}, 500)
+    })
+    open()
+    expect(await screen.findByText('FAKE SHOP 1')).toBeVisible()
+    expect(
+      await screen.findByText(/Accounts could not be loaded/),
+    ).toBeVisible()
+    expect(
+      await screen.findByText(/Categories could not be loaded/),
+    ).toBeVisible()
+  })
+})

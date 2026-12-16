@@ -46,6 +46,43 @@ describe('createHttpClient', () => {
     )
   })
 
+  it('sends uncategorized=true only when asked, and never false', async () => {
+    const fetchMock = mockFetch(() =>
+      jsonResponse({ items: [], next_cursor: null }),
+    )
+    const client = createHttpClient({ token: TOKEN })
+    await client.getTransactions({ uncategorized: true, flowType: 'expense' })
+    await client.getTransactions({ uncategorized: false })
+    await client.getTransactions({})
+    const urls = fetchMock.mock.calls.map(([u]) => String(u))
+    const query = (u: string) =>
+      Object.fromEntries(new URL(u, 'http://x').searchParams)
+    expect(query(urls[0])).toEqual({
+      uncategorized: 'true',
+      flow_type: 'expense',
+    })
+    // False and unset both leave the parameter out (the API accepts only "true").
+    expect(urls[1]).toBe('/api/transactions')
+    expect(urls[2]).toBe('/api/transactions')
+  })
+
+  it('gets the category tree and checks its shape', async () => {
+    const body = {
+      categories: [
+        { id: 'c1', name: 'Food', parent_id: null },
+        { id: 'c2', name: 'Dining', parent_id: 'c1' },
+      ],
+    }
+    const fetchMock = mockFetch(() => jsonResponse(body))
+    const client = createHttpClient({ token: TOKEN })
+    await expect(client.getCategories()).resolves.toEqual(body)
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/categories')
+    mockFetch(() => jsonResponse({ categories: [{ id: 'c1', name: 5 }] }))
+    await expect(
+      createHttpClient({ token: TOKEN }).getCategories(),
+    ).rejects.toMatchObject({ kind: 'invalid_response' })
+  })
+
   it('uses the configured base URL', async () => {
     const fetchMock = mockFetch(() => jsonResponse(accountsFixture))
     await createHttpClient({

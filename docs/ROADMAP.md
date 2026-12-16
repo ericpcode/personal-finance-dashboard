@@ -20,7 +20,8 @@ What is done and what is left. For how the database layer was built, see [DATABA
 ### Product features
 
 - [x] **Read API**: typed query functions and GET endpoints for net worth (and its history), monthly summary, spending by category, transactions, accounts, and holdings, behind an optional bearer token. See [API.md](API.md). The AI chat will reuse the query functions.
-- [ ] **Dashboard pages**: a filterable transactions table, a spending page, accounts, and holdings. The shell and the overview are done.
+- [ ] **Dashboard pages**: a spending page, accounts, and holdings. The shell, the overview, and the filterable transactions table are done.
+- [x] **Transactions page**: a filterable table (dates, account, category tree plus Uncategorized, type) with filters in the URL and "Load more" cursor paging.
 - [x] **Net worth history chart**: on the overview. It shows a "history builds daily" note until there are two days of snapshots.
 - [ ] **Editing in the UI**: change a transaction's category (recorded as manual), and manage categories and rules without SQL.
 - [ ] **AI chat tab**: tool definitions over the read API's query functions, Claude API with prepaid credits (start with the smaller model), capped results, and no account numbers or tokens ever sent to the model. See the chat model decision in ARCHITECTURE.md.

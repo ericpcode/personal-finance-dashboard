@@ -1,4 +1,9 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+} from '@tanstack/react-query'
+import type { TransactionFilters } from './types.ts'
 import { useApi } from '@/auth/AuthProvider.tsx'
 import { RANGES, type RangeKey } from '@/features/overview/ranges.ts'
 import { addDays, addMonths, dateInZone, monthInZone } from '@/lib/time.ts'
@@ -44,5 +49,44 @@ export function useSpendingByCategory() {
   return useQuery({
     queryKey: ['spending-by-category', month],
     queryFn: () => client.getSpendingByCategory({ month, level: 'top' }),
+  })
+}
+
+/**
+ * Transactions, newest first, a page at a time by cursor. The filters are part
+ * of the query key, so changing a filter starts again from the first page
+ * (no stale cursor), while the previous rows stay on screen until the new
+ * first page arrives. Pass null to hold off (for example, an invalid range).
+ */
+export function useTransactions(filters: TransactionFilters | null) {
+  const client = useApi()
+  return useInfiniteQuery({
+    queryKey: ['transactions', filters],
+    queryFn: ({ pageParam }) =>
+      client.getTransactions({ ...filters, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+    enabled: filters !== null,
+  })
+}
+
+/** Every account, including closed ones (old transactions may belong to them). */
+export function useAccounts() {
+  const client = useApi()
+  return useQuery({
+    queryKey: ['accounts', 'all'],
+    queryFn: () => client.getAccounts({ includeInactive: true }),
+    staleTime: 5 * 60_000,
+  })
+}
+
+/** The category tree, for the filter list. */
+export function useCategories() {
+  const client = useApi()
+  return useQuery({
+    queryKey: ['categories'],
+    queryFn: () => client.getCategories(),
+    staleTime: 5 * 60_000,
   })
 }

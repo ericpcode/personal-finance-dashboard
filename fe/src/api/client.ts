@@ -11,6 +11,7 @@ import { API_BASE_URL } from './config.ts'
 import { ApiError } from './errors.ts'
 import {
   accountsResponseSchema,
+  categoriesResponseSchema,
   holdingsSchema,
   monthlySummarySchema,
   netWorthHistorySchema,
@@ -94,6 +95,7 @@ export function createHttpClient(options: HttpClientOptions): ApiClient {
       get('/accounts', accountsResponseSchema, {
         include_inactive: o?.includeInactive,
       }),
+    getCategories: () => get('/categories', categoriesResponseSchema),
     getNetWorth: (o) => get('/net-worth', netWorthSchema, { date: o?.date }),
     getNetWorthHistory: (o) =>
       get('/net-worth/history', netWorthHistorySchema, {
@@ -120,6 +122,8 @@ export function createHttpClient(options: HttpClientOptions): ApiClient {
         to: f?.to,
         account_id: f?.accountId,
         category_id: f?.categoryId,
+        // The API accepts only "true"; leave the parameter out otherwise.
+        uncategorized: f?.uncategorized ? 'true' : undefined,
         flow_type: f?.flowType,
       }),
     getHoldings: () => get('/holdings', holdingsSchema),
