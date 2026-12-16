@@ -157,3 +157,8 @@ vite.config.ts.timestamp-*
 .nx/migrate-runs
 
 plaid-test/
+
+# Encrypted backups belong outside the repo (BACKUP_DIR); never commit one.
+*.dump.enc
+*.tokens.enc
+*.enc.*.partial

@@ -91,7 +91,7 @@ Plaid access tokens are encrypted before they are stored in `plaid_items.access_
 - **Idempotent:** an existing `plaid_item_id` is skipped, never overwritten.
 - **`--dry-run`:** validates every file and checks which items already exist (read-only), then reports counts without writing.
 - **Output:** labels, `inserted` / `skipped` / `invalid` (with the names of invalid fields), and counts only. Tokens, item IDs, payloads, keys, file contents, and raw error messages are never printed.
-- **Backup:** until an encrypted backup exists, the plaintext token files are the only backup of the tokens. Keep them, and keep them out of the repo and cloud sync. If both they and `TOKEN_ENCRYPTION_KEY` are lost, every institution must be re-linked.
+- **Backup:** `backup:tokens` keeps an encrypted copy of the token files (see [Backups](#backups)). Keep the plaintext files out of the repo and cloud sync. If the files, their backups, and `TOKEN_ENCRYPTION_KEY` are all lost, every institution must be re-linked.
 
 ## Classification
 
@@ -128,6 +128,17 @@ Plaid access tokens are encrypted before they are stored in `plaid_items.access_
 - **Errors:** `ITEM_LOGIN_REQUIRED` sets the item to `login_required`, whichever step raised it. `INVALID_ACCESS_TOKEN`, `ITEM_NOT_FOUND`, `ACCESS_NOT_GRANTED`, `NO_ACCOUNTS`, and `USER_PERMISSION_REVOKED` set it to `error`. Anything else (rate limits, an institution outage, network or local errors) leaves the status alone so the next run retries. Items that aren't `active` are skipped.
 - **Output:** per institution, counts only (accounts upserted, transactions added / modified / removed, holdings upserted, trades added / updated), or `skipped (CODE)` / `failed (CODE)` per product with the Plaid `error_code`, then a total line. A product that failed counts the institution as failed, and the script exits 1. Tokens, IDs, symbols, quantities, amounts, names, and raw error messages are never printed, because SDK errors can carry request details.
 
+## Backups
+
+`backup:db`, `backup:tokens`, `restore:check`, and `restore:tokens` (`be/scripts/`, core in `be/scripts/backup/`) are run by the owner only; tests use a fake Docker runner, fake keys, and temporary folders. Commands and scheduling are in `docs/DATABASE.md`.
+- **Encryption** (`be/src/security/fileCrypto.ts`): streaming AES-256-GCM. File format: magic `PFDBKUP`, version byte, random 12-byte IV, ciphertext, 16-byte auth tag; magic and version are AAD. A wrong key, tampering, truncation, or a bad header is an error. Streamed decryption emits data before the tag is checked, so callers authenticate the whole file first (`verifyEncryptedFile`) or decrypt fully into memory (`decryptFileToBuffer`). Writes go to a `.partial` file that is renamed only on success.
+- **Key:** `BACKUP_ENCRYPTION_KEY`, base64 for 32 bytes, and must differ from `TOKEN_ENCRYPTION_KEY`. Optional in the env schema and validated only when a backup script starts.
+- **Location:** `BACKUP_DIR` (default `%USERPROFILE%\finance-backups`). The scripts refuse a folder inside the repository, following links; `*.dump.enc` and `*.tokens.enc` are gitignored as well.
+- **Database:** `pg_dump --format=custom --no-owner --no-privileges` in a `PG_DOCKER_IMAGE` container (default `postgres:18`). `DATABASE_URL` is passed only as the container's environment (`-e DATABASE_URL`); every other app variable is removed from the docker process's environment. `sslmode=verify-full` gets `sslrootcert=system`. The dump streams into encryption; the file is kept only if pg_dump exited 0 and produced output. `--keep N` (default 14) prunes older db backups.
+- **Tokens:** the token folder's JSON files as one encrypted JSON array; restored as `plaid-token-NNN.json`, never over existing files, never inside the repo.
+- **Restore check:** only against the local compose `test-db` (Docker must be local), into a temporary database that is always dropped. The file is authenticated before restore.
+- **Output:** file names (timestamps), sizes, table names, and counts. Never keys, URLs, tokens, token file names, dump contents, or the stderr of docker, pg_dump, or pg_restore.
+
 ## Repo structure
 ```
 personal-finance-dashboard/
@@ -141,7 +152,7 @@ personal-finance-dashboard/
 │  │  │  ├─ client.ts         connection setup
 │  │  │  ├─ queries/          typed query functions (the chat tools call these)
 │  │  │  └─ seed/             fake data for demo mode and tests
-│  │  ├─ security/            token encryption
+│  │  ├─ security/            token and backup file encryption
 │  │  ├─ plaid/               Link, token exchange, sync
 │  │  ├─ imports/             CSV parsers and dedupe matching
 │  │  ├─ finance/             pure calculations: classification now; spend, budgets, net worth later

@@ -2,7 +2,7 @@
 
 This document records how the database layer of this project was set up, with the commands used, so the work can be reproduced and reviewed. It contains no real data: all names, patterns, and amounts in examples are fake.
 
-Status: the schema, data loading, Plaid sync, and classification are done. Backups, scheduled sync, CSV import, and hosting-related steps are still open (see [What's left](#whats-left)).
+Status: the schema, data loading, Plaid sync, classification, and encrypted backups are done. Scheduled sync, CSV import, and hosting-related steps are still open (see [What's left](#whats-left)).
 
 ## Overview
 
@@ -58,7 +58,7 @@ All commands are PowerShell, run from the repository root.
 
 Notes:
 - Neon free computes scale to zero after about 5 minutes of inactivity, so the first query after a quiet period is slow.
-- Free-plan history retention is short (hours), so take your own backups (see [What's left](#whats-left)).
+- Free-plan history retention is short (hours), so take your own backups (see [step 10](#10-encrypted-backups)).
 - `pg` prints a warning that `sslmode=require` is treated as `verify-full`. To keep the strict behavior and silence it, use `sslmode=verify-full` in the URL.
 
 ### 2. Apply migrations
@@ -124,7 +124,7 @@ npm --prefix be run import:plaid-tokens -- --dry-run   # validate and count, wri
 npm --prefix be run import:plaid-tokens                # insert for real
 ```
 
-Keep the plaintext originals until a separate encrypted backup exists.
+Keep the plaintext originals, and back them up encrypted with `backup:tokens` (see [step 10](#10-encrypted-backups)).
 
 ### 7. Sync from Plaid
 
@@ -181,6 +181,99 @@ from categories c where c.name = 'Rent' and c.parent_id is null;
 ```
 
 After adding rules, run `classify:run` again. Use specific patterns; a broad one can re-tag unrelated transactions or break transfer pairs. A rule with `flow_type = 'transfer'` can mark one-sided moves (for example money sent to an account whose activity is not synced as transactions).
+
+### 10. Encrypted backups
+
+Four scripts back up the database and the Plaid token files and check that the backups restore. The owner runs them; Claude and tests never do. Backups are written outside the repo and encrypted with their own key.
+
+**Setup.** Generate a key that is different from `TOKEN_ENCRYPTION_KEY` and add it to `be/.env`:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+```text
+BACKUP_ENCRYPTION_KEY=<the generated value, no angle brackets>
+# Optional:
+# BACKUP_DIR=D:\somewhere\finance-backups   (default %USERPROFILE%\finance-backups)
+# PG_DOCKER_IMAGE=postgres:18                 (default postgres:18)
+```
+
+- The scripts check these when they start (the server ignores them). The key must be base64 that decodes to exactly 32 bytes and must not equal `TOKEN_ENCRYPTION_KEY`. Errors name the variable, never the value.
+- The scripts refuse to run if `BACKUP_DIR` resolves to a folder inside the repository (links are followed). `*.dump.enc` and `*.tokens.enc` are also gitignored.
+- **Store the key in a password manager, separately from the backups.** Without it no backup can be decrypted. A tokens backup is only as safe as this key.
+- `backup:db` and `restore:check` need Docker Desktop running.
+
+**Format.** Every backup file is: magic `PFDBKUP`, a version byte, a random 12-byte IV, the AES-256-GCM ciphertext, and a 16-byte auth tag (`be/src/security/fileCrypto.ts`). The magic and version are authenticated too. A wrong key, a changed byte, or a truncated file fails decryption with an error; a backup is written to a temporary `.partial` file and renamed only when everything succeeded, so a failed run never leaves a file that looks complete.
+
+#### `backup:db`
+
+```powershell
+npm --prefix be run backup:db                 # keeps the newest 14
+npm --prefix be run backup:db -- --keep 30
+```
+
+- Runs `pg_dump --format=custom --no-owner --no-privileges` against `DATABASE_URL` in a throwaway `PG_DOCKER_IMAGE` container (`docker run --rm -e DATABASE_URL ...`), so no local Postgres install is needed. The URL reaches the container only through the environment, never the command line, and no other `.env` variable is passed to Docker.
+- With `sslmode=verify-full` in the URL, `sslrootcert=system` is added so libpq in the container verifies Neon's certificate against the container's CA store.
+- The dump streams straight into encryption: `BACKUP_DIR\db-<UTC timestamp>.dump.enc`, for example `db-20261215T030000Z.dump.enc`. Plaintext is never written to disk.
+- Then the oldest `db-*.dump.enc` files beyond `--keep` are deleted. Tokens backups and other files are never pruned.
+- The image's Postgres major version must be at least the server's (pg_dump refuses older). Output: the file name, its size, and the number pruned. pg_dump's own error text is hidden, since it can include the host and user.
+
+#### `backup:tokens`
+
+```powershell
+npm --prefix be run backup:tokens
+```
+
+Reads every `*.json` file in `PLAID_TOKENS_DIR` (default `%LOCALAPPDATA%\plaid-tokens`, the same as the loader), packs their contents into one JSON array in memory, and encrypts it to `BACKUP_DIR\tokens-<UTC timestamp>.tokens.enc`. It stops, writing nothing, if any file isn't valid JSON. It prints only the number of files (and a warning count if some lack `label`, `item_id`, `access_token`, or `saved`), never file names, labels, or contents. File names are not stored in the backup.
+
+#### `restore:check`
+
+```powershell
+docker compose up -d test-db
+npm --prefix be run restore:check                                          # newest db backup
+npm --prefix be run restore:check -- "$env:USERPROFILE\finance-backups\db-20261215T030000Z.dump.enc"
+npm --prefix be run restore:check -- "$env:USERPROFILE\finance-backups\tokens-20261215T030000Z.tokens.enc"
+```
+
+- **Database backup:** refuses unless Docker is local (`DOCKER_HOST` and the current docker context must be a named pipe, a unix socket, or loopback tcp). Decrypts the whole file once to authenticate it before anything touches Postgres. Then, in the local compose `test-db` service only, it creates a temporary database `restore_check_<random>`, streams the decrypted dump into `docker compose exec -T test-db pg_restore`, prints each table name with its row count, and drops the temporary database, also on failure. It never reads `DATABASE_URL`. pg_restore's error text is hidden (it can quote rows); only an error count is shown, and the script exits 1.
+- `pg_restore` in `test-db` (the image in `docker-compose.yml`) must be at least as new as the pg_dump that made the backup. If it's older, the script says so; use the same major version for `PG_DOCKER_IMAGE` and the test-db image.
+- **Tokens backup:** decrypts it, checks that every entry has `label`, `item_id`, `access_token`, and `saved`, and prints only the count.
+
+Run it after the first backup and now and then after that: a backup that has never been restored isn't known to work.
+
+#### `restore:tokens`
+
+```powershell
+npm --prefix be run restore:tokens -- --to "$env:LOCALAPPDATA\plaid-tokens-restored"
+npm --prefix be run restore:tokens -- "$env:USERPROFILE\finance-backups\tokens-20261215T030000Z.tokens.enc" --to D:\restored-tokens
+```
+
+Decrypts a tokens backup (the newest in `BACKUP_DIR` if no file is given) and writes one file per entry, `plaid-token-001.json`, `plaid-token-002.json`, and so on, into `--to`, creating the folder if needed. It refuses a folder inside the repository and refuses to overwrite: if any target file exists, nothing is written. The restored files are plaintext tokens, so treat the folder like the original token folder. `import:plaid-tokens` reads them as usual (set `PLAID_TOKENS_DIR` to the folder).
+
+#### Weekly scheduled backup (Windows Task Scheduler)
+
+Create a task that runs `backup:db` every Sunday at 03:00 as your user. It runs only while you're logged on, which is also when Docker Desktop is running. Adjust the repo path; the log holds only the script's safe output (file names and counts).
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\finance-backups" | Out-Null
+$repo = 'C:\path\to\personal-finance-dashboard'
+$log  = "$env:USERPROFILE\finance-backups\backup-db.log"
+schtasks /Create /TN "finance-backup-db" /SC WEEKLY /D SUN /ST 03:00 /F `
+  /TR "cmd /c npm --prefix $repo\be run backup:db >> $log 2>&1"
+```
+
+This form needs paths without spaces. With spaces, quoting inside `/TR` differs between Windows PowerShell 5.1 and PowerShell 7, so it's simpler to create the task in the Task Scheduler UI with the same command.
+
+```powershell
+schtasks /Run    /TN "finance-backup-db"            # try it now
+schtasks /Query  /TN "finance-backup-db" /V /FO LIST # last run time and result
+schtasks /Delete /TN "finance-backup-db" /F          # remove it
+```
+
+npm runs the script from `be/`, so `be/.env` is found. If the computer is often off on Sunday morning, open the task in Task Scheduler and tick "Run task as soon as possible after a scheduled start is missed". Back up the tokens by hand with `backup:tokens` whenever the token folder changes.
+
+**Keep a copy off this machine.** Copy `BACKUP_DIR` to an external drive or other storage now and then. The files are encrypted, but keep the key out of the same place.
 
 ## Verification queries
 
@@ -239,12 +332,13 @@ Each item was one pull request, one at a time, staged by Claude Code and committ
 7. Plaid sync: accounts, balances, transactions.
 8. Plaid sync: investments (holdings and trades), plus a fix for accounts that appear only in the investments response.
 9. Classification: transfer matching, Plaid categories, category rules.
+10. Encrypted backups of the database and the Plaid token files, with restore checks.
 
 ## What's left
 
 Open, roughly by priority:
 
-1. **Backups.** Take periodic exports of the database, since the free plan keeps little history. Keep an encrypted backup of the token folder and of the encryption key.
+1. ~~**Backups.**~~ Done: see [step 10](#10-encrypted-backups). Still the owner's job: schedule `backup:db`, keep `BACKUP_ENCRYPTION_KEY` and `TOKEN_ENCRYPTION_KEY` in a password manager, and copy the backups off this machine.
 2. **Scheduled sync.** A recurring job that runs sync then classify. Balance snapshots exist only for days the sync has run, so net-worth history accumulates from the first scheduled run.
 3. **CSV import** with dedupe: exact match on Plaid transaction id first; CSV rows matched on date, amount, and normalized description. Needed for institutions that cap Plaid history, and for accounts Plaid cannot read fully. Re-running `classify:run` afterwards pairs transfers whose other leg was missing.
 4. **Production migrations.** Decide how migrations run when hosted (the runtime image does not include `be/migrations/`). Current plan: run them as a separate step from a trusted machine or CI, not at container start.
