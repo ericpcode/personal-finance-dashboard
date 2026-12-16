@@ -164,7 +164,15 @@ export const accounts = pgTable(
     institutionId: uuid('institution_id')
       .notNull()
       .references(() => institutions.id, { onDelete: 'restrict' }),
+    /** The bank-provided name. The Plaid sync owns this and overwrites it. */
     name: text('name').notNull(),
+    /**
+     * A name the owner chose, for accounts the bank names vaguely. Set by hand
+     * in SQL (docs/DATABASE.md). The sync NEVER writes or clears it: it is not
+     * in the sync's insert or update column lists. When set it is the display
+     * name everywhere (see db/queries/accountName.ts). Null means "use name".
+     */
+    nickname: text('nickname'),
     type: accountType('type').notNull(),
     /** Last four digits only. Never store a full account number. */
     last4: varchar('last4', { length: 4 }),
@@ -182,6 +190,12 @@ export const accounts = pgTable(
   (t) => [
     index('accounts_institution_id_idx').on(t.institutionId),
     check('accounts_last4_format', sql`${t.last4} ~ '^[0-9]{4}$'`),
+    // Null, or text with a visible character (spaces, tabs, and newlines alone
+    // would hide the bank name), at most 60 characters.
+    check(
+      'accounts_nickname_valid',
+      sql`${t.nickname} is null or (${t.nickname} ~ '[^[:space:]]' and char_length(${t.nickname}) <= 60)`,
+    ),
   ],
 )
 

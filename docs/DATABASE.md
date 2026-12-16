@@ -25,7 +25,7 @@ Status: the schema, data loading, Plaid sync, classification, encrypted backups,
 | Table | Purpose |
 | --- | --- |
 | `institutions` | Banks and brokerages. `source` is `plaid` or `manual`. |
-| `accounts` | Checking, savings, credit, loan, brokerage, retirement, crypto, other. Stores only the last four digits. `plaid_account_id` is unique and nullable. |
+| `accounts` | Checking, savings, credit, loan, brokerage, retirement, crypto, other. Stores only the last four digits. `plaid_account_id` is unique and nullable. `name` is the bank's name (the Plaid sync overwrites it); `nickname` is optional and yours (the sync never touches it). |
 | `transactions` | Bank and card activity. Unique on `(account_id, external_id)` where set. Has `flow_type`, `transfer_pair_id`, `category_id`, `category_source` (`plaid` / `rule` / `manual`), `dedupe_key`, `pending`. |
 | `categories` | Category tree (`parent_id`). |
 | `category_rules` | User-defined rules, applied in ascending `priority`; first match wins. Match on description or merchant (`contains` / `equals` / `regex`), optional account and signed amount range, optional `flow_type` override. |
@@ -35,7 +35,7 @@ Status: the schema, data loading, Plaid sync, classification, encrypted backups,
 | `import_batches` | Tracks CSV imports so a bad import can be rolled back. |
 | `plaid_items` | One row per linked institution: encrypted access token, sync cursor, status. Nothing references it, and the AI chat's query functions must never read it. |
 
-Database-level checks include: `last4` is exactly 4 digits; `category_id` and `category_source` are both set or both null; `transfer_pair_id` only on transfers; Plaid rows need `external_id` and CSV rows need `dedupe_key`; a rule's `min_amount <= max_amount`; trade fees are non-negative.
+Database-level checks include: `last4` is exactly 4 digits; a `nickname` is null or has a visible character and is at most 60 characters; `category_id` and `category_source` are both set or both null; `transfer_pair_id` only on transfers; Plaid rows need `external_id` and CSV rows need `dedupe_key`; a rule's `min_amount <= max_amount`; trade fees are non-negative.
 
 One rule is enforced in code rather than by the database: `plaid_account_id` may only be set on accounts whose institution has `source = plaid`.
 
@@ -181,6 +181,48 @@ from categories c where c.name = 'Rent' and c.parent_id is null;
 ```
 
 After adding rules, run `classify:run` again. Use specific patterns; a broad one can re-tag unrelated transactions or break transfer pairs. A rule with `flow_type = 'transfer'` can mark one-sided moves (for example money sent to an account whose activity is not synced as transactions).
+
+### Account nicknames (optional)
+
+Some banks name an account vaguely (for example a card called just "CREDIT CARD"). Give it a nickname and the dashboard shows that instead of the bank's name, everywhere. Two columns matter:
+
+- `accounts.name`: the bank-provided name. **The Plaid sync overwrites this** on every run when the bank changes it, so never edit it.
+- `accounts.nickname`: yours. Nullable. The sync never writes or clears it. When it is null, the bank's name is shown. It must contain a visible character and be at most 60 characters (the database refuses a blank or longer one).
+
+Related columns you will use to find the account: `accounts.id`, `accounts.last4`, `accounts.updated_at`, and `institutions.name` (joined through `accounts.institution_id`).
+
+Run these in the Neon SQL Editor. The values below are fake; use your own, and never commit them (real nicknames live only in the database).
+
+```sql
+-- 1. Find the account. Prints ids and names only, no balances.
+select a.id, i.name as institution, a.name as bank_name, a.last4, a.nickname
+from accounts a
+join institutions i on i.id = a.institution_id
+order by i.name, a.name;
+
+-- 2. Set a nickname. Use the id from step 1, not a name, so only one row changes.
+update accounts
+set nickname = 'Example Card', updated_at = now()
+where id = '00000000-0000-4000-8000-000000000000';
+
+-- 3. Remove it again (the bank's name is shown once more).
+update accounts
+set nickname = null, updated_at = now()
+where id = '00000000-0000-4000-8000-000000000000';
+
+-- 4. Verify: display_name is what the dashboard shows.
+select a.id, i.name as institution, a.name as bank_name, a.nickname,
+       coalesce(nullif(btrim(a.nickname, E' \t\r\n'), ''), a.name) as display_name,
+       a.last4
+from accounts a
+join institutions i on i.id = a.institution_id
+order by i.name, display_name;
+
+-- 5. How many accounts have a nickname (compare with what you expect).
+select count(*) as accounts_with_nickname from accounts where nickname is not null;
+```
+
+The dashboard also shows the institution and the last four digits, so a nickname only needs to cover names that are still unclear. The change appears on the next page load; no sync is needed. After applying the migration that adds the column, step 1 should show `nickname` as null for every account.
 
 ### 10. Scheduled sync
 

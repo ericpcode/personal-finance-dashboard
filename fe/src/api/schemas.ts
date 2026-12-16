@@ -39,7 +39,10 @@ const flowType = z.enum(flowTypes)
 
 export const accountSchema = z.object({
   id,
+  /** The display name: the owner's nickname if set, else the bank's name. */
   name: z.string(),
+  /** The bank-provided name. */
+  bank_name: z.string(),
   type: accountType,
   institution: z.string(),
   last4: z.string().nullable(),
@@ -129,7 +132,11 @@ export const transactionSchema = z.object({
   description: z.string(),
   merchant: z.string().nullable(),
   account_id: id,
+  /** The account's display name (nickname if set). */
   account_name: z.string(),
+  /** The institution's name. */
+  account_institution: z.string(),
+  account_last4: z.string().nullable(),
   category_id: id.nullable(),
   category_name: z.string().nullable(),
   category_source: z.string().nullable(),

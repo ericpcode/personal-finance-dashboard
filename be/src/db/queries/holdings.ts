@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { centsToMoneyString, moneyToCents } from '../../finance/money.js'
+import { accountDisplayName } from './accountName.js'
 import { type Db, rows } from './run.js'
 
 type HoldingRow = {
@@ -55,7 +56,7 @@ export async function getHoldings(db: Db): Promise<HoldingsResult> {
   const result = await rows<HoldingRow>(
     db,
     sql`
-      select h.account_id, a.name as account_name, i.name as institution,
+      select h.account_id, ${accountDisplayName} as account_name, i.name as institution,
              a.type::text as account_type, h.as_of::text as as_of, h.symbol,
              h.security_name, h.security_type,
              h.quantity::text as quantity, h.price::text as price,
@@ -68,7 +69,7 @@ export async function getHoldings(db: Db): Promise<HoldingsResult> {
         and h.as_of = (
           select max(as_of) from holdings where account_id = h.account_id
         )
-      order by i.name, a.name, a.id, h.market_value desc nulls last, h.symbol`,
+      order by i.name, ${accountDisplayName}, a.name, a.id, h.market_value desc nulls last, h.symbol`,
   )
 
   const byAccount = new Map<string, AccountHoldings & { cents: number }>()

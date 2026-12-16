@@ -29,6 +29,13 @@
       "when": 1797433811568,
       "tag": "0003_mature_thunderbolt",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797445825787,
+      "tag": "0004_perpetual_joystick",
+      "breakpoints": true
     }
   ]
 }
