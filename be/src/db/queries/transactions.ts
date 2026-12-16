@@ -10,6 +10,9 @@ export type FlowType = 'income' | 'expense' | 'transfer'
 /** A bad cursor. The message is safe to show. */
 export class InvalidCursorError extends Error {}
 
+/** Filters that can't be combined. The message is safe to show. */
+export class InvalidFilterError extends Error {}
+
 interface CursorPosition {
   date: string
   id: string
@@ -72,6 +75,11 @@ export interface TransactionsFilter {
   accountId?: string
   /** A top-level category also matches its child categories. */
   categoryId?: string
+  /**
+   * Only rows with no category that are not transfers (transfers never need
+   * a category). Can't be combined with `categoryId`.
+   */
+  uncategorized?: boolean
   flowType?: FlowType
 }
 
@@ -91,6 +99,11 @@ export async function listTransactions(
   db: Db,
   filter: TransactionsFilter,
 ): Promise<TransactionsPage> {
+  if (filter.uncategorized && filter.categoryId) {
+    throw new InvalidFilterError(
+      'categoryId and uncategorized cannot be combined',
+    )
+  }
   const limit = Math.min(Math.max(1, filter.limit), MAX_PAGE_SIZE)
   const where: SQL[] = [sql`true`]
   if (filter.from) where.push(sql`t.date >= ${filter.from}::date`)
@@ -100,6 +113,11 @@ export async function listTransactions(
   if (filter.categoryId) {
     where.push(
       sql`(t.category_id = ${filter.categoryId}::uuid or c.parent_id = ${filter.categoryId}::uuid)`,
+    )
+  }
+  if (filter.uncategorized) {
+    where.push(
+      sql`(t.category_id is null and t.flow_type <> 'transfer'::flow_type)`,
     )
   }
   if (filter.flowType) {

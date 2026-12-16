@@ -93,6 +93,34 @@ An account counts if it has a snapshot on or before the date and is either activ
 
 `balance` and `balance_as_of` are the latest snapshot, or `null` if the account has none yet. Only the last four digits are ever returned.
 
+### `GET /api/categories`
+
+No parameters. Every category, as a flattened tree: each top-level category (by name, ignoring case) followed by its children, so a parent always comes before its children. Meant for building a category filter list for `/api/transactions`.
+
+```json
+{
+  "categories": [
+    {
+      "id": "00000000-0000-4000-8000-300000000001",
+      "name": "Food and Drink",
+      "parent_id": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-300000000002",
+      "name": "Groceries",
+      "parent_id": "00000000-0000-4000-8000-300000000001"
+    },
+    {
+      "id": "00000000-0000-4000-8000-300000000004",
+      "name": "Housing",
+      "parent_id": null
+    }
+  ]
+}
+```
+
+Names and ids only: no counts, amounts, or rule patterns. `parent_id` is `null` for a top-level category. Categories nobody has used yet are included.
+
 ### `GET /api/net-worth`
 
 | Parameter | Description                                   |
@@ -232,14 +260,15 @@ Expense transactions only, biggest spending first. `amount` is net of refunds. A
 
 ### `GET /api/transactions`
 
-| Parameter     | Description                                                           |
-| ------------- | --------------------------------------------------------------------- |
-| `limit`       | 1 to 200, default 50                                                  |
-| `cursor`      | The previous page's `next_cursor`                                     |
-| `from`, `to`  | `YYYY-MM-DD`, inclusive                                               |
-| `account_id`  | An account id                                                         |
-| `category_id` | A category id; a top-level category also matches its child categories |
-| `flow_type`   | `income`, `expense`, or `transfer`                                    |
+| Parameter       | Description                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `limit`         | 1 to 200, default 50                                                                          |
+| `cursor`        | The previous page's `next_cursor`                                                             |
+| `from`, `to`    | `YYYY-MM-DD`, inclusive                                                                       |
+| `account_id`    | An account id                                                                                 |
+| `category_id`   | A category id; a top-level category also matches its child categories                         |
+| `uncategorized` | `true` to return only rows with no category (see below). Can't be combined with `category_id` |
+| `flow_type`     | `income`, `expense`, or `transfer`                                                            |
 
 ```json
 {
@@ -262,6 +291,8 @@ Expense transactions only, biggest spending first. `amount` is net of refunds. A
   "next_cursor": "WyIyMDI2LTA2LTEyIiwiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtNDAwMDAwMDAwMDEzIl0"
 }
 ```
+
+**Uncategorized rows.** `uncategorized=true` returns rows that have no category and are **not transfers**. Transfers (card payments, moves between your own accounts) never need a category, so they are not counted as "uncategorized"; find them with `flow_type=transfer`. This means `uncategorized=true&flow_type=transfer` matches nothing. Income, expenses, refunds, and pending rows with no category are all included. It combines with `from`, `to`, `account_id`, `flow_type`, and the cursor, and paging works the same. Only the value `true` is accepted (to turn it off, leave it out), and sending it together with `category_id` is a `400` (`fields`: `category_id` and `uncategorized`).
 
 Newest first: by date descending, then id descending. The cursor is an opaque position (the last row's date and id), so rows added or removed while someone is paging never repeat or skip a row. `next_cursor` is `null` on the last page. Pending rows are included and flagged, and never counted in totals.
 
