@@ -43,6 +43,8 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [x] **Demo mode (frontend)**: `VITE_DEMO=true` or the unlock screen's "Try demo data" serves fake data with no network calls.
 - [ ] **Demo mode (backend)**: a separate database seeded with fake data (`seedFakeData`), so a hosted copy can be shown without real data.
 - [ ] **Scheduled jobs**: decide whether they stay on the local machine or move to the host.
+- [x] **Active runner guard**: a `jobs_active_runner` setting (`local` or `container`) and a per-run identity (`JOBS_RUNNER_ID`) so the scheduled jobs never run twice; `jobs:runner` shows or changes it, and `--force` bypasses it. See `docs/DATABASE.md`.
+- [ ] **Containerized `jobs` service**: schedule the four jobs in a container with `JOBS_RUNNER_ID=container`, then cut over with `jobs:runner -- --set container` (rollback: `--set local`).
 
 ### Operations and security
 

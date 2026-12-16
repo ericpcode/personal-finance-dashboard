@@ -16,7 +16,7 @@ import {
   requirePgDockerImage,
 } from '../src/config/env.js'
 import { stampedLog } from '../src/logging/timestamp.js'
-import { runCli } from './backup/cli.js'
+import { runGuardedCli } from './backup/cli.js'
 import { backupDatabase } from './backup/dbBackup.js'
 import { spawnProcess } from './backup/docker.js'
 import {
@@ -30,13 +30,13 @@ async function main(): Promise<number> {
   let keepArg: string | undefined
   try {
     const { values } = parseArgs({
-      options: { keep: { type: 'string' } },
+      options: { keep: { type: 'string' }, force: { type: 'boolean' } },
       strict: true,
       allowPositionals: false,
     })
     keepArg = values.keep
   } catch {
-    throw new SafeError('Usage: backup:db [--keep N]')
+    throw new SafeError('Usage: backup:db [--keep N] [--force]')
   }
   const keep = parseKeep(keepArg)
 
@@ -62,7 +62,7 @@ async function main(): Promise<number> {
   return 0
 }
 
-void runCli(main, 'Database backup failed (details hidden)', {
+// The guard comes first: a skipped run does nothing else (see runnerGuard.ts).
+void runGuardedCli(main, 'Database backup failed (details hidden)', {
   alertId: 'backup_db_failed',
-  stamp: true,
 })

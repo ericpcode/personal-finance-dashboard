@@ -19,6 +19,7 @@ import { parsePositiveInt } from '../src/alerts/stale.js'
 import { type Env, loadEnv, requireDatabaseUrl } from '../src/config/env.js'
 import { createDb } from '../src/db/client.js'
 import { stampedError, stampedLog } from '../src/logging/timestamp.js'
+import { runGuarded, withoutForce } from '../src/jobs/runnerGuard.js'
 import { listBackups, resolveBackupDir } from './backup/paths.js'
 
 // This job's output goes to a log file: every line gets a UTC timestamp.
@@ -43,8 +44,8 @@ function limit(env: Env, name: 'STORAGE_LIMIT_MB' | 'PLAID_ITEM_LIMIT') {
 }
 
 async function main(): Promise<number> {
-  if (process.argv.length > 2) {
-    logError('Usage: alerts:check-stale (takes no arguments)')
+  if (withoutForce(process.argv.slice(2)).length > 0) {
+    logError('Usage: alerts:check-stale [--force]')
     return 2
   }
   let env: Env
@@ -92,7 +93,8 @@ async function main(): Promise<number> {
   }
 }
 
-main().then(
+// The guard comes first: a skipped run does nothing else (see runnerGuard.ts).
+runGuarded(main, { log, logError }).then(
   (code) => {
     process.exitCode = code
   },

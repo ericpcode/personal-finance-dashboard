@@ -19,6 +19,7 @@ import {
 import { createAlerterFromEnv } from '../src/alerts/alerter.js'
 import { createDb } from '../src/db/client.js'
 import { stampedError, stampedLog } from '../src/logging/timestamp.js'
+import { runGuarded, withoutForce } from '../src/jobs/runnerGuard.js'
 import { EXIT_MEANINGS, runSyncAll } from '../src/jobs/syncAll.js'
 import { createPlaidClient } from '../src/plaid/client.js'
 import { decryptToken } from '../src/security/tokenCrypto.js'
@@ -45,8 +46,8 @@ function envMessage(error: unknown): string {
 }
 
 async function main(): Promise<number> {
-  if (process.argv.length > 2) {
-    logError('Usage: sync:all (takes no arguments)')
+  if (withoutForce(process.argv.slice(2)).length > 0) {
+    logError('Usage: sync:all [--force]')
     return hardFailure()
   }
 
@@ -93,7 +94,8 @@ async function main(): Promise<number> {
   }
 }
 
-main().then(
+// The guard comes first: a skipped run does nothing else (see runnerGuard.ts).
+runGuarded(main, { log, logError }).then(
   (code) => {
     process.exitCode = code
   },
