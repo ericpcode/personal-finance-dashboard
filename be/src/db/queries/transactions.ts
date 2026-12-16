@@ -1,5 +1,6 @@
 import { type SQL, sql } from 'drizzle-orm'
 import { isIsoDate } from '../../config/time.js'
+import { accountDisplayName } from './accountName.js'
 import { type Db, rows } from './run.js'
 
 export const DEFAULT_PAGE_SIZE = 50
@@ -55,7 +56,11 @@ type TransactionRow = {
   description: string
   merchant: string | null
   account_id: string
+  /** The account's display name (nickname if set, else the bank's name). */
   account_name: string
+  /** The institution's name. */
+  account_institution: string
+  account_last4: string | null
   category_id: string | null
   category_name: string | null
   category_source: string | null
@@ -133,12 +138,14 @@ export async function listTransactions(
     sql`
       select t.id, t.date::text as date, t.amount::text as amount,
              t.description, t.merchant,
-             t.account_id, a.name as account_name,
+             t.account_id, ${accountDisplayName} as account_name,
+             i.name as account_institution, a.last4 as account_last4,
              t.category_id, c.name as category_name,
              t.category_source::text as category_source,
              t.flow_type::text as flow_type, t.pending
       from transactions t
       join accounts a on a.id = t.account_id
+      join institutions i on i.id = a.institution_id
       left join categories c on c.id = t.category_id
       where ${sql.join(where, sql` and `)}
       order by t.date desc, t.id desc

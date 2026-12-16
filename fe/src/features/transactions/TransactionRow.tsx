@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { TransactionsPage } from '@/api/schemas.ts'
+import { accountLabel } from '@/lib/accountLabel.ts'
 import { formatDate, formatMoney, isPositiveMoney } from '@/lib/money.ts'
 import { cn } from '@/lib/utils.ts'
 
@@ -59,7 +60,11 @@ export function TransactionRow({
         role="cell"
         className="col-start-1 row-start-3 text-xs text-muted-foreground md:table-cell md:px-3 md:py-3 md:text-sm md:text-inherit"
       >
-        {t.account_name}
+        {accountLabel({
+          institution: t.account_institution,
+          name: t.account_name,
+          last4: t.account_last4,
+        })}
       </td>
       <td
         role="cell"

@@ -34,10 +34,13 @@ const money = (dollars: number): string => `${dollars}.00`
 // mode and real mode agree on which month it is.
 
 // Fake accounts. Whole dollars; the buckets below add up by construction.
+// bankName is what the bank calls the account; nickname (some accounts) is the
+// owner's own name for it. The API's display name is the nickname if set.
 const ACCOUNTS = [
   {
     id: 'demo-checking',
-    name: 'Demo Checking',
+    // The bank already put the last four digits in the name.
+    bankName: 'Demo Checking **1111',
     type: 'checking',
     institution: 'Example Bank',
     last4: '1111',
@@ -46,7 +49,7 @@ const ACCOUNTS = [
   },
   {
     id: 'demo-savings',
-    name: 'Demo Savings',
+    bankName: 'Demo Savings',
     type: 'savings',
     institution: 'Example Bank',
     last4: '2222',
@@ -55,7 +58,8 @@ const ACCOUNTS = [
   },
   {
     id: 'demo-brokerage',
-    name: 'Demo Brokerage',
+    // Starts with the institution, so the label leaves the institution off.
+    bankName: 'Sample Brokerage Individual',
     type: 'brokerage',
     institution: 'Sample Brokerage',
     last4: '3333',
@@ -64,7 +68,7 @@ const ACCOUNTS = [
   },
   {
     id: 'demo-retirement',
-    name: 'Demo Retirement',
+    bankName: 'Demo Retirement',
     type: 'retirement',
     institution: 'Sample Brokerage',
     last4: '4444',
@@ -73,7 +77,9 @@ const ACCOUNTS = [
   },
   {
     id: 'demo-card',
-    name: 'Demo Credit Card',
+    // A vague bank name, cleared up by an owner-chosen nickname.
+    bankName: 'CREDIT CARD',
+    nickname: 'Example Card',
     type: 'credit',
     institution: 'Example Card Co',
     last4: '5555',
@@ -82,7 +88,8 @@ const ACCOUNTS = [
   },
   {
     id: 'demo-loan',
-    name: 'Demo Car Loan',
+    // A vague bank name with no nickname: the institution is what helps here.
+    bankName: 'LOAN',
     type: 'loan',
     institution: 'Example Lender',
     last4: '6666',
@@ -90,6 +97,11 @@ const ACCOUNTS = [
     bucket: 'credit_debt',
   },
 ] as const
+
+/** The display name, as the API returns it: the nickname if set, else the bank's. */
+const displayName = (a: (typeof ACCOUNTS)[number]): string =>
+  'nickname' in a ? a.nickname : a.bankName
+const accountById = (id: string) => ACCOUNTS.find((a) => a.id === id)
 
 // Fake categories, in the order the real /api/categories returns them: each
 // top-level category (by name) followed by its children.
@@ -131,7 +143,8 @@ export function createDemoData(now: Date = new Date()) {
   const accounts: AccountsResponse = {
     accounts: ACCOUNTS.map((a) => ({
       id: a.id,
-      name: a.name,
+      name: displayName(a),
+      bank_name: a.bankName,
       type: a.type,
       institution: a.institution,
       last4: a.last4,
@@ -156,7 +169,7 @@ export function createDemoData(now: Date = new Date()) {
     as_of: today,
     accounts: ACCOUNTS.map((a) => ({
       id: a.id,
-      name: a.name,
+      name: displayName(a),
       institution: a.institution,
       type: a.type,
       last4: a.last4,
@@ -460,8 +473,9 @@ export function createDemoData(now: Date = new Date()) {
       description: seed.description,
       merchant: null,
       account_id: seed.account,
-      account_name:
-        ACCOUNTS.find((a) => a.id === seed.account)?.name ?? 'Demo Account',
+      account_name: displayName(accountById(seed.account)!),
+      account_institution: accountById(seed.account)!.institution,
+      account_last4: accountById(seed.account)!.last4,
       category_id: seed.category,
       category_name: categoryName(seed.category),
       category_source: seed.category ? ('rule' as const) : null,
@@ -490,7 +504,7 @@ export function createDemoData(now: Date = new Date()) {
     accounts: [
       {
         account_id: 'demo-brokerage',
-        account_name: 'Demo Brokerage',
+        account_name: displayName(accountById('demo-brokerage')!),
         institution: 'Sample Brokerage',
         account_type: 'brokerage',
         as_of: today,
@@ -504,7 +518,7 @@ export function createDemoData(now: Date = new Date()) {
       },
       {
         account_id: 'demo-retirement',
-        account_name: 'Demo Retirement',
+        account_name: displayName(accountById('demo-retirement')!),
         institution: 'Sample Brokerage',
         account_type: 'retirement',
         as_of: today,

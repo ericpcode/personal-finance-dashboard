@@ -54,6 +54,7 @@ describe('GET /api/accounts', () => {
     expect(res.body.accounts[0]).toEqual({
       id: FAKE.account.loan,
       name: 'Acme Auto Loan',
+      bank_name: 'Acme Auto Loan',
       type: 'loan',
       institution: 'Acme Fake Bank',
       last4: '0006',
@@ -382,6 +383,8 @@ describe('GET /api/transactions', () => {
       merchant: null,
       account_id: FAKE.account.card,
       account_name: 'Initech Card',
+      account_institution: 'Initech Fake Credit',
+      account_last4: '0003',
       category_id: null,
       category_name: null,
       category_source: null,

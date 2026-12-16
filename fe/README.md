@@ -90,9 +90,19 @@ Five cards, each fetching and failing on its own (skeleton, error with Try again
 - **Paging:** 50 rows per request. **Load more** fetches the next page by cursor and stops when the API sends none. The page says "N transactions loaded" (never a total, since the API sends none), and nothing loads on scroll. A failed next page keeps the rows and offers Try again.
 - **Filters:** dates (this month, last 30 days, last 90 days, this year, custom), account, category, and type. They live in the URL (`?range=30d&account=…&category=…&flow=expense`; custom adds `from` and `to`), so Back and reload keep them. Values are validated when read and invalid ones are ignored. A preset is stored by name and resolved to dates at request time in `APP_TIMEZONE`. A custom range that starts after it ends is flagged and not requested. Changing a filter starts again from the first page; the old rows stay on screen, dimmed, until the new ones arrive. **Clear filters** resets everything. There is no text search (it would only search the rows already loaded).
 - **Category list:** `/api/categories` as a tree (a top-level category, "All X", and its subcategories), plus **Uncategorized**. That option sends `uncategorized=true`, which leaves transfers out (they never need a category; use Type: Transfer to see them). Choosing one replaces the other, because the API rejects both together.
-- **Accounts:** `/api/accounts?include_inactive=true`, shown as "name ••1234". If the account or category list fails, the table still works and the control says so.
+- **Accounts:** `/api/accounts?include_inactive=true`, labeled "Institution, Name ••1234" (see Account labels below), in the table and in the filter. If the account or category list fails, the table still works and the control says so.
 - **Phones:** each row becomes a card (date, description, amount, then account and category) with no sideways scrolling, and the filters fold behind a **Filters** button. Native selects and date inputs are used on purpose: they are accessible, work well on phones, and inject no styles under the CSP.
 - **Demo mode:** about 155 fake transactions over several pages, including pending, transfers, refunds, uncategorized, and a long description, and the filters really filter them.
+
+## Account labels
+
+Everywhere an account is shown (the Transactions table and the account filter), it is written by one helper, `accountLabel()` in `src/lib/accountLabel.ts`: **"Institution, Name ••1234"**. The `name` the API sends is already the display name (the owner's nickname if one is set, else the bank's name; nicknames are set in the database, see `docs/DATABASE.md`), so the frontend never chooses between them. The helper only avoids repeating itself, and never changes stored data:
+
+- A name that **already starts with the institution** (case-insensitive, ending on a word boundary) leaves the institution off: "Robinhood Credit Card" under "Robinhood" shows as "Robinhood Credit Card ••1234", not "Robinhood, Robinhood Credit Card". "Robinhoodie" does not match "Robinhood", and a name that only contains the institution later keeps the prefix.
+- A name that **already contains the last four digits** as a run of exactly four ("Name **1234") does not get ••1234 added again.
+- No last four digits means no mask. No institution means no prefix.
+
+Transactions rows carry `account_institution` and `account_last4`, so the label does not depend on the account list loading.
 
 ## Layout
 

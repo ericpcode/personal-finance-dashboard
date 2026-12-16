@@ -79,6 +79,7 @@ An account counts if it has a snapshot on or before the date and is either activ
     {
       "id": "00000000-0000-4000-8000-200000000001",
       "name": "Acme Checking",
+      "bank_name": "Acme Checking",
       "type": "checking",
       "institution": "Acme Fake Bank",
       "last4": "0001",
@@ -92,6 +93,8 @@ An account counts if it has a snapshot on or before the date and is either activ
 ```
 
 `balance` and `balance_as_of` are the latest snapshot, or `null` if the account has none yet. Only the last four digits are ever returned.
+
+**Account names.** `name` is the **display name**: the owner's nickname if one is set, otherwise the bank's name. `bank_name` is always the bank-provided name. `institution` is the institution's name only (no ids). The nickname itself is never returned as a separate field, and every endpoint that returns an account name (`/api/accounts`, `/api/net-worth`, `/api/holdings`, and `/api/transactions`) uses the display name, so a client never has to choose. Accounts are sorted by institution, then display name. Nicknames are set in the database, not through the API (see DATABASE.md).
 
 ### `GET /api/categories`
 
@@ -281,6 +284,8 @@ Expense transactions only, biggest spending first. `amount` is net of refunds. A
       "merchant": null,
       "account_id": "00000000-0000-4000-8000-200000000003",
       "account_name": "Initech Card",
+      "account_institution": "Initech Fake Credit",
+      "account_last4": "0003",
       "category_id": null,
       "category_name": null,
       "category_source": null,
@@ -293,6 +298,8 @@ Expense transactions only, biggest spending first. `amount` is net of refunds. A
 ```
 
 **Uncategorized rows.** `uncategorized=true` returns rows that have no category and are **not transfers**. Transfers (card payments, moves between your own accounts) never need a category, so they are not counted as "uncategorized"; find them with `flow_type=transfer`. This means `uncategorized=true&flow_type=transfer` matches nothing. Income, expenses, refunds, and pending rows with no category are all included. It combines with `from`, `to`, `account_id`, `flow_type`, and the cursor, and paging works the same. Only the value `true` is accepted (to turn it off, leave it out), and sending it together with `category_id` is a `400` (`fields`: `category_id` and `uncategorized`).
+
+`account_name` is the account's display name (nickname if set), `account_institution` the institution's name, and `account_last4` the last four digits (or `null`), so a row can be labeled without a second request.
 
 Newest first: by date descending, then id descending. The cursor is an opaque position (the last row's date and id), so rows added or removed while someone is paging never repeat or skip a row. `next_cursor` is `null` on the last page. Pending rows are included and flagged, and never counted in totals.
 

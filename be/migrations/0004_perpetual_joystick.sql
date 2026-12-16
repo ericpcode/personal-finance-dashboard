@@ -1,0 +1,2 @@
+ALTER TABLE "accounts" ADD COLUMN "nickname" text;--> statement-breakpoint
+ALTER TABLE "accounts" ADD CONSTRAINT "accounts_nickname_valid" CHECK ("accounts"."nickname" is null or ("accounts"."nickname" ~ '[^[:space:]]' and char_length("accounts"."nickname") <= 60));

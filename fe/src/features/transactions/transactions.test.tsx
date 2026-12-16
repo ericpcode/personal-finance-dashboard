@@ -20,6 +20,7 @@ const ACCOUNTS = {
     {
       id: 'acc-1',
       name: 'Test Checking',
+      bank_name: 'Test Checking',
       type: 'checking',
       institution: 'Test Bank',
       last4: '1111',
@@ -31,6 +32,7 @@ const ACCOUNTS = {
     {
       id: 'acc-2',
       name: 'Test Card',
+      bank_name: 'CREDIT CARD',
       type: 'credit',
       institution: 'Test Bank',
       last4: null,
@@ -58,6 +60,8 @@ function txn(n: number, extra: Partial<Txn> = {}): Txn {
     merchant: null,
     account_id: 'acc-1',
     account_name: 'Test Checking',
+    account_institution: 'Test Bank',
+    account_last4: '1111',
     category_id: 'cat-dining',
     category_name: 'Dining',
     category_source: 'rule',
@@ -272,7 +276,7 @@ describe('Transactions page: filters and the URL', () => {
     expect(within(category).getByRole('option', { name: 'Rent' })).toBeVisible()
     expect(
       await within(screen.getByLabelText('Account')).findByRole('option', {
-        name: 'Test Checking ••1111',
+        name: 'Test Bank, Test Checking ••1111',
       }),
     ).toBeVisible()
   })
@@ -434,5 +438,115 @@ describe('Transactions page: states', () => {
     expect(
       await screen.findByText(/Categories could not be loaded/),
     ).toBeVisible()
+  })
+})
+
+describe('Transactions page: account labels', () => {
+  const rowFor = async (text: string) =>
+    (await screen.findAllByRole('row')).find((r) =>
+      r.textContent?.includes(text),
+    )!
+
+  it('shows "Institution, Name ••last4" in the table', async () => {
+    fakeApi(() => page([txn(1)]))
+    open()
+    const row = await rowFor('FAKE SHOP 1')
+    expect(row.textContent).toContain('Test Bank, Test Checking ••1111')
+  })
+
+  it('shows a nickname as the name, with the institution and last four', async () => {
+    fakeApi(() =>
+      page([
+        txn(1, {
+          account_id: 'acc-2',
+          account_name: 'Example Card',
+          account_institution: 'Test Bank',
+          account_last4: '2222',
+        }),
+      ]),
+    )
+    open()
+    const row = await rowFor('FAKE SHOP 1')
+    expect(row.textContent).toContain('Test Bank, Example Card ••2222')
+    expect(row.textContent).not.toContain('CREDIT CARD')
+  })
+
+  it('does not repeat the mask when the bank name already has it', async () => {
+    fakeApi(() =>
+      page([
+        txn(1, { account_name: 'Checking **1111', account_last4: '1111' }),
+      ]),
+    )
+    open()
+    const row = await rowFor('FAKE SHOP 1')
+    expect(row.textContent).toContain('Test Bank, Checking **1111')
+    expect(row.textContent).not.toContain('••1111')
+  })
+
+  it('leaves the institution off when the name already starts with it', async () => {
+    fakeApi(() =>
+      page([
+        txn(1, {
+          account_name: 'test bank Credit Card',
+          account_institution: 'Test Bank',
+          account_last4: '3333',
+        }),
+      ]),
+    )
+    open()
+    const row = await rowFor('FAKE SHOP 1')
+    expect(row.textContent).toContain('test bank Credit Card ••3333')
+    expect(row.textContent).not.toContain('Test Bank, ')
+  })
+
+  it('shows no mask when the account has no last four', async () => {
+    fakeApi(() => page([txn(1, { account_last4: null })]))
+    open()
+    const row = await rowFor('FAKE SHOP 1')
+    expect(row.textContent).toContain('Test Bank, Test Checking')
+    expect(row.textContent).not.toContain('••')
+  })
+
+  it('uses the same labels in the account filter', async () => {
+    mockFetch((url) => {
+      const path = url.split('?')[0]
+      if (path === '/api/accounts') {
+        return jsonResponse({
+          accounts: [
+            { ...ACCOUNTS.accounts[0], name: 'Checking **1111' },
+            {
+              ...ACCOUNTS.accounts[1],
+              name: 'Example Card',
+              last4: '2222',
+              institution: 'Test Bank',
+            },
+            {
+              ...ACCOUNTS.accounts[1],
+              id: 'acc-3',
+              name: 'Test Bank Savings',
+              last4: null,
+            },
+          ],
+        })
+      }
+      if (path === '/api/categories') return jsonResponse(CATEGORIES)
+      return page([txn(1)])
+    })
+    open()
+    await screen.findByRole('table')
+    const select = screen.getByLabelText('Account')
+    const labels = async () =>
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent)
+    await waitFor(async () =>
+      expect(await labels()).toContain('Test Bank, Example Card ••2222'),
+    )
+    expect(await labels()).toEqual([
+      'All accounts',
+      'Test Bank, Checking **1111',
+      'Test Bank, Example Card ••2222',
+      'Test Bank Savings',
+    ])
   })
 })

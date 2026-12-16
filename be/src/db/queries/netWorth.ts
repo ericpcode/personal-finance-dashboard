@@ -6,6 +6,7 @@ import {
   type NetWorthTotals,
   totalsFromBalances,
 } from '../../finance/netWorth.js'
+import { accountDisplayName } from './accountName.js'
 import { type Db, rows } from './run.js'
 
 type BreakdownRow = {
@@ -45,7 +46,7 @@ export async function getNetWorth(
   const result = await rows<BreakdownRow>(
     db,
     sql`
-      select a.id, a.name, i.name as institution, a.type::text as type, a.last4,
+      select a.id, ${accountDisplayName} as name, i.name as institution, a.type::text as type, a.last4,
              s.balance::text as balance, s.date::text as as_of,
              h.value::text as holdings_value
       from accounts a
@@ -69,7 +70,7 @@ export async function getNetWorth(
          or ${options.date}::date <= (
               select max(date) from balance_snapshots where account_id = a.id
             )
-      order by i.name, a.name, a.id`,
+      order by i.name, ${accountDisplayName}, a.name, a.id`,
   )
 
   const counted = result.filter(

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Label } from '@/components/ui/label.tsx'
 import { NativeSelect } from '@/components/ui/native-select.tsx'
+import { accountLabel } from '@/lib/accountLabel.ts'
 import {
   countActiveFilters,
   FLOW_TYPES,
@@ -115,8 +116,11 @@ export function TransactionsFilters({
             <option value="">All accounts</option>
             {accountList.map((account) => (
               <option key={account.id} value={account.id}>
-                {account.name}
-                {account.last4 ? ` ••${account.last4}` : ''}
+                {accountLabel({
+                  institution: account.institution,
+                  name: account.name,
+                  last4: account.last4,
+                })}
               </option>
             ))}
             {filters.account &&

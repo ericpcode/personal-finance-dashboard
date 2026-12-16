@@ -345,6 +345,63 @@ describe('demo data matches the real API schemas', () => {
     })
   })
 
+  describe('demo account names', () => {
+    it('some bank names are vague, and a nickname overrides one of them', async () => {
+      const { accounts } = await client.getAccounts()
+      const card = accounts.find((a) => a.id === 'demo-card')
+      expect(card).toMatchObject({
+        name: 'Example Card',
+        bank_name: 'CREDIT CARD',
+        institution: 'Example Card Co',
+        last4: '5555',
+      })
+      // A vague bank name with no nickname: name is the bank's name.
+      const loan = accounts.find((a) => a.id === 'demo-loan')
+      expect(loan).toMatchObject({ name: 'LOAN', bank_name: 'LOAN' })
+      // Without a nickname the display name is the bank name.
+      const without = accounts.filter((a) => a.name === a.bank_name)
+      expect(without.length).toBeGreaterThan(0)
+      expect(accounts.some((a) => a.name !== a.bank_name)).toBe(true)
+    })
+
+    it('covers the label edge cases: mask in the name, and name starting with the institution', async () => {
+      const { accounts } = await client.getAccounts()
+      expect(
+        accounts.some((a) => a.last4 && a.name.includes(`**${a.last4}`)),
+      ).toBe(true)
+      expect(
+        accounts.some((a) =>
+          a.name.toLowerCase().startsWith(a.institution.toLowerCase()),
+        ),
+      ).toBe(true)
+    })
+
+    it('every endpoint agrees on each account name, institution, and last4', async () => {
+      const { accounts } = await client.getAccounts()
+      const byId = new Map(accounts.map((a) => [a.id, a]))
+      const { items } = await client.getTransactions({ limit: 200 })
+      for (const t of items) {
+        const account = byId.get(t.account_id)
+        expect(account).toBeDefined()
+        expect(t.account_name).toBe(account!.name)
+        expect(t.account_institution).toBe(account!.institution)
+        expect(t.account_last4).toBe(account!.last4)
+      }
+      const nw = await client.getNetWorth()
+      for (const a of nw.accounts) expect(a.name).toBe(byId.get(a.id)!.name)
+      const holdings = await client.getHoldings()
+      for (const h of holdings.accounts) {
+        expect(h.account_name).toBe(byId.get(h.account_id)!.name)
+      }
+    })
+
+    it('never exposes a nickname field', async () => {
+      expect(JSON.stringify(await client.getAccounts())).not.toContain(
+        'nickname',
+      )
+    })
+  })
+
   it('uses only obviously fake names', async () => {
     const text = JSON.stringify(await client.getAccounts())
     expect(text).toMatch(/Demo/)
@@ -469,6 +526,49 @@ describe('demo mode', () => {
     // The demo only has data for its twelve months, so an earlier year is empty.
     expect(
       await screen.findByText('No spending recorded for this year.'),
+    ).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('the Transactions page shows institution and last four, without repeating a mask', async () => {
+    const fetchMock = mockFetch(() => {
+      throw new Error('demo mode must not call fetch')
+    })
+    vi.stubEnv('VITE_DEMO', 'true')
+    renderApp({ route: '/transactions' })
+    await screen.findByRole('table')
+    const rowsText = () =>
+      screen.getAllByRole('row').map((r) => r.textContent ?? '')
+    await waitFor(() =>
+      expect(
+        rowsText().some((t) =>
+          t.includes('Example Card Co, Example Card ••5555'),
+        ),
+      ).toBe(true),
+    )
+    // The bank already put **1111 in this name, so no second mask.
+    expect(
+      rowsText().some((t) => t.includes('Example Bank, Demo Checking **1111')),
+    ).toBe(true)
+    expect(rowsText().some((t) => t.includes('**1111 ••1111'))).toBe(false)
+    const filter = screen.getByLabelText('Account')
+    await waitFor(() =>
+      expect(
+        within(filter).getByRole('option', {
+          name: 'Example Card Co, Example Card ••5555',
+        }),
+      ).toBeInTheDocument(),
+    )
+    // Starts with its institution: the institution is not repeated.
+    expect(
+      within(filter).getByRole('option', {
+        name: 'Sample Brokerage Individual ••3333',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(filter).getByRole('option', {
+        name: 'Example Lender, LOAN ••6666',
+      }),
     ).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
   })
