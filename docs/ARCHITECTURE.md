@@ -62,14 +62,15 @@ Defined in `be/src/db/schema.ts`; the comments there are the detailed reference.
 
 **Flow rules** (every transaction has a `flow_type`)
 - `income`: direct deposits and other real earnings.
-- `expense`: spending. Refunds are positive expenses that net against spending. Incoming Zelle defaults to a refund unless a rule says income. Zelle to other people is an expense.
-- `transfer`: money between the owner's own accounts (card payments, moves between bank, Venmo, and brokerage). Both legs share a `transfer_pair_id`. Match on equal and opposite amounts in different owned accounts within about 3 days.
+- `expense`: spending. Refunds are positive expenses that net against spending. Incoming Zelle or Venmo payments default to a refund (expense) unless a rule says income, even when Plaid categorizes them as `INCOME`. Zelle to other people is an expense.
+- `transfer`: money between the owner's own accounts (card payments, moves between bank, Venmo, and brokerage). Both legs share a `transfer_pair_id`. Pairs are matched automatically (see [Classification](#classification)); single-leg transfers, such as money moved to an account whose transactions we don't have, are marked by a category rule with a `transfer` flow override.
 - Spending and income totals exclude transfers.
 
 **Category rules**
 - Active rules run in ascending `priority`; the first match wins.
-- A rule matches `description` or `merchant` by `contains`, `equals`, or `regex`, optionally limited to one account and a signed amount range.
-- A match sets the category, `category_source = rule`, and `flow_type` if the rule overrides it.
+- A rule matches `description` or `merchant` by `contains`, `equals`, or `regex` (all case-insensitive), optionally limited to one account and a signed, inclusive amount range. Priority ties are broken by rule id.
+- Regexes are validated before use: one that doesn't compile, is over 200 characters, uses backreferences, or nests quantifiers is skipped and counted as invalid.
+- A match sets the category, `category_source = rule`, and `flow_type` if the rule overrides it. Rules override Plaid categories. A rule never changes the flow type of a leg in a transfer pair (the pair wins), but still sets its category.
 - `category_source = manual` is never overwritten by rules or re-syncs.
 - Rule patterns hold real payee data, so they live in the database only.
 
@@ -91,6 +92,17 @@ Plaid access tokens are encrypted before they are stored in `plaid_items.access_
 - **`--dry-run`:** validates every file and checks which items already exist (read-only), then reports counts without writing.
 - **Output:** labels, `inserted` / `skipped` / `invalid` (with the names of invalid fields), and counts only. Tokens, item IDs, payloads, keys, file contents, and raw error messages are never printed.
 - **Backup:** until an encrypted backup exists, the plaintext token files are the only backup of the tokens. Keep them, and keep them out of the repo and cloud sync. If both they and `TOKEN_ENCRYPTION_KEY` are lost, every institution must be re-linked.
+
+## Classification
+
+`npm --prefix be run classify:run [-- --dry-run]` (`be/scripts/classify.ts`) classifies transactions. The pure logic is in `be/src/finance/` (`transfers.ts`, `rules.ts`, `classify.ts`) and needs no database; `be/src/jobs/classify.ts` loads rows, calls it, and writes the result in one database transaction. The owner runs it; Claude and tests never run it against Neon or real data. It isn't run automatically after a sync yet.
+- **Full recompute, idempotent:** every run works out the desired flow type, transfer pair, and category for every transaction and writes only the rows that differ, so a second run changes nothing. `--dry-run` computes the same counts and writes nothing.
+- **Transfer matching (conservative):** two legs pair when neither is pending or already in a valid pair, the amounts are exactly equal and opposite in cents, they're in different accounts, the dates are at most 3 days apart, and at least one leg's Plaid primary category is `TRANSFER_IN`, `TRANSFER_OUT`, or `LOAN_PAYMENTS`. The category gate keeps a refund and an unrelated purchase of the same amount apart. Matching is one-to-one, closest date first: day gaps 0, 1, 2, 3 are tried in turn, and a leg is decided at the first gap where it has a candidate left. It pairs only if it has exactly one candidate there and that candidate has exactly one too; otherwise it stays unmatched for good and is counted as ambiguous. The result doesn't depend on row order. Paired legs get `flow_type = transfer` and a shared `transfer_pair_id`.
+- **Self-healing:** a pair is kept while it is still valid (two members, still equal and opposite, different accounts, within 3 days, neither pending). If a leg was removed or changed, the pair is broken up: the remaining legs lose the pair id, go back to their default flow type, and are evaluated again.
+- **Flow type, in order:** in a pair, `transfer`. Else for `category_source = manual` rows, the owner's flow type is kept (except a leg released from a broken pair, which goes back to its default). Else a matching rule's flow override. Else the default: incoming Zelle or Venmo (matched as whole words in the description or merchant) is `expense`; otherwise `income` if the Plaid primary category is `INCOME`, else `expense`. CSV rows have no Plaid category, so their default is `expense`; the CSV importer will need to revisit this.
+- **Categories from Plaid:** each Plaid primary becomes a top-level `categories` row and each detailed category its child, both named with Plaid's codes (for example `FOOD_AND_DRINK` and `FOOD_AND_DRINK_COFFEE`). Display names can be mapped in the UI later.
+- **Category, in order:** `category_source = manual` is never changed. Else the first matching rule (`category_source = rule`). Else the row's Plaid detailed category (`category_source = plaid`). Else none. Because this is a recompute, removing a rule moves its rows back to their Plaid category on the next run.
+- **Output:** counts only (pairs created, ambiguous legs, legs healed, category rows created, transactions categorized from Plaid and by rule, invalid rules skipped, transactions updated). Never descriptions, merchants, amounts, or ids.
 
 ## Plaid sync
 
@@ -132,10 +144,10 @@ personal-finance-dashboard/
 │  │  ├─ security/            token encryption
 │  │  ├─ plaid/               Link, token exchange, sync
 │  │  ├─ imports/             CSV parsers and dedupe matching
-│  │  ├─ finance/             pure calculations (spend, budgets, net worth)
+│  │  ├─ finance/             pure calculations: classification now; spend, budgets, net worth later
 │  │  ├─ ai/                  tool definitions and chat orchestration
 │  │  ├─ alerts/              Discord webhook (no financial data)
-│  │  └─ jobs/                scheduled sync entry points
+│  │  └─ jobs/                DB jobs (classification); scheduled sync entry points later
 │  ├─ migrations/             SQL generated by drizzle-kit
 │  ├─ test/                   integration tests (unit tests sit next to their source)
 │  ├─ drizzle.config.ts       drizzle-kit config (reads DATABASE_URL from env)
