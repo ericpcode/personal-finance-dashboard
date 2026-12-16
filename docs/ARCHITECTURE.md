@@ -38,7 +38,7 @@ Defined in `be/src/db/schema.ts`; the comments there are the detailed reference.
 | Table | Holds |
 | --- | --- |
 | `institutions` | Banks and brokerages, sourced from `plaid` or `manual` |
-| `accounts` | Accounts per institution, with type and `last4` only (never full numbers) |
+| `accounts` | Accounts per institution, with type and `last4` only (never full numbers). `plaid_account_id` (unique) is set for Plaid-synced accounts and null for manual and CSV-only ones |
 | `transactions` | Cash activity with amount, category, `flow_type`, transfer pairing, and dedupe keys |
 | `categories` | Category tree (`parent_id`) |
 | `category_rules` | Ordered rules that assign categories and optionally `flow_type` |
@@ -46,7 +46,11 @@ Defined in `be/src/db/schema.ts`; the comments there are the detailed reference.
 | `trades` | Investment activity (buy, sell, dividend, and so on), deduped like transactions |
 | `balance_snapshots` | One balance per account per day |
 | `import_batches` | One row per CSV import, so a batch can be rolled back |
-| `plaid_items` | Plaid connections: encrypted access token, sync cursor, status. Nothing references it, and chat query functions never read it |
+| `plaid_items` | Plaid connections: Plaid's `plaid_item_id` (unique, required), encrypted access token, sync cursor, status. Nothing references it, and chat query functions never read it |
+
+**Plaid IDs**
+- `accounts.plaid_account_id` and `plaid_items.plaid_item_id` hold Plaid's own IDs so a sync can find existing rows. Both are unique.
+- The database doesn't enforce that `plaid_account_id` is set only under a `plaid` institution: a check constraint can see only its own row, and the source lives on `institutions`. The Plaid sync code is responsible for it.
 
 **Money and sign convention**
 - Money is `numeric(14,2)`, never float. Share quantities and per-unit prices are `numeric(24,8)`.
