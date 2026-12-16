@@ -3,12 +3,18 @@
  *
  * - Sends "Authorization: Bearer <token>" and nothing else identifying.
  * - Parses every response with a Zod schema; a bad shape throws ApiError.
- * - Never logs, and never puts the token, headers or bodies into errors.
- * - A 401 calls onUnauthorized (which locks the app) and then throws.
+ * - Never puts the token, headers or bodies into errors.
+ * - Reads only the safe parts of an error body (code, reason, ref) and never
+ *   the server's message or fields. See errors.ts.
+ * - A 401 calls onUnauthorized (which locks the app), logs one line (without
+ *   the token), and throws. A 401 is never retried and clearing the cache on
+ *   lock would drop it, so it is logged here. Every other failed attempt is
+ *   logged by the query client, which knows the attempt number.
  */
 import type { z } from 'zod'
 import { API_BASE_URL } from './config.ts'
-import { ApiError } from './errors.ts'
+import { ApiError, kindForStatus, parseErrorBody } from './errors.ts'
+import { logApiFailure } from './log.ts'
 import {
   accountsResponseSchema,
   categoriesResponseSchema,
@@ -31,6 +37,14 @@ export type HttpClientOptions = {
 }
 
 type Params = Record<string, string | number | boolean | undefined>
+
+function isTimeout(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'TimeoutError'
+  )
+}
 
 function toQuery(params: Params): string {
   const search = new URLSearchParams()
@@ -62,30 +76,48 @@ export function createHttpClient(options: HttpClientOptions): ApiClient {
         referrerPolicy: 'no-referrer',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
-    } catch {
-      throw new ApiError('network')
+    } catch (cause) {
+      // AbortSignal.timeout() rejects with a TimeoutError. Nothing else about
+      // the failure (its message can include the URL) is kept.
+      throw new ApiError(isTimeout(cause) ? 'timeout' : 'network', { path })
     }
 
-    if (response.status === 401) {
-      options.onUnauthorized?.()
-      throw new ApiError('unauthorized')
+    const { status } = response
+    if (!response.ok) {
+      let body: unknown
+      try {
+        body = await response.json()
+      } catch {
+        body = undefined
+      }
+      const error = new ApiError(kindForStatus(status), {
+        status,
+        path,
+        ...parseErrorBody(body),
+      })
+      if (error.kind === 'unauthorized') {
+        options.onUnauthorized?.()
+        logApiFailure(error, 1)
+      }
+      throw error
     }
-    if (response.status === 400 || response.status === 404) {
-      throw new ApiError('bad_request')
-    }
-    if (!response.ok) throw new ApiError('server')
 
     let body: unknown
     try {
       body = await response.json()
     } catch {
-      throw new ApiError('invalid_response')
+      throw new ApiError('invalid_response', { status, path })
     }
     const parsed = schema.safeParse(body)
     if (!parsed.success) {
-      // Field paths only: values may be real data and are never kept.
-      const paths = parsed.error.issues.map((issue) => issue.path.join('.'))
-      throw new ApiError('invalid_response', paths)
+      // Paths and issue codes only: messages and received values can hold
+      // real data and are never kept.
+      throw new ApiError('invalid_response', {
+        status,
+        path,
+        paths: parsed.error.issues.map((issue) => issue.path.join('.')),
+        issueCodes: parsed.error.issues.map((issue) => issue.code),
+      })
     }
     return parsed.data
   }
@@ -137,5 +169,14 @@ export function createHttpClient(options: HttpClientOptions): ApiClient {
  * is not reported as a wrong token).
  */
 export async function verifyToken(token: string): Promise<void> {
-  await createHttpClient({ token }).getAccounts()
+  try {
+    await createHttpClient({ token }).getAccounts()
+  } catch (error) {
+    // The query client is not involved here, so log the attempt (a 401 was
+    // already logged by the client).
+    if (!(error instanceof ApiError) || error.kind !== 'unauthorized') {
+      logApiFailure(error, 1)
+    }
+    throw error
+  }
 }

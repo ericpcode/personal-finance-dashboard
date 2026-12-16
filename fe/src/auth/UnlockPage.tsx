@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { verifyToken } from '@/api/client.ts'
 import { isApiError } from '@/api/errors.ts'
 import { Button } from '@/components/ui/button.tsx'
+import { errorDetail } from '@/features/overview/errorMessage.ts'
 import { Checkbox } from '@/components/ui/checkbox.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Label } from '@/components/ui/label.tsx'
@@ -12,8 +13,22 @@ function failureMessage(error: unknown): string {
     if (error.kind === 'unauthorized') {
       return 'That token was not accepted. Check it and try again.'
     }
-    if (error.kind === 'network' || error.kind === 'server') {
+    if (error.kind === 'network' || error.kind === 'timeout') {
       return 'Could not reach the server, so the token could not be checked. Try again in a moment.'
+    }
+    // The server answered but could not check the token. Say why (from fixed
+    // text per reason), and give the reference to find it in the backend log.
+    if (
+      error.kind === 'server' ||
+      error.kind === 'unavailable' ||
+      error.kind === 'not_found' ||
+      error.kind === 'bad_request'
+    ) {
+      const { cause, ref } = errorDetail(error)
+      return `The token could not be checked. ${cause ?? ''}${ref ? ` Reference ${ref}.` : ''}`.replace(
+        /\s+/g,
+        ' ',
+      )
     }
   }
   return 'Something went wrong while checking the token.'

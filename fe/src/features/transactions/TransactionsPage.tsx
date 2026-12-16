@@ -2,6 +2,7 @@ import { useTransactions } from '@/api/queries.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Skeleton } from '@/components/ui/skeleton.tsx'
 import { dateInZone } from '@/lib/time.ts'
+import { ErrorDetail } from '@/features/overview/ErrorDetail.tsx'
 import { errorMessage } from '@/features/overview/errorMessage.ts'
 import { hasActiveFilters, resolveRange, toApiFilters } from './filters.ts'
 import { TransactionsFilters } from './TransactionsFilters.tsx'
@@ -39,7 +40,12 @@ export function TransactionsPage() {
     if (query.isError) {
       body = (
         <div role="alert" className="space-y-3">
-          <p className="text-sm">{errorMessage(query.error, 'Transactions')}</p>
+          <div className="space-y-1">
+            <p className="text-sm">
+              {errorMessage(query.error, 'Transactions')}
+            </p>
+            <ErrorDetail error={query.error} />
+          </div>
           <Button
             type="button"
             variant="outline"
@@ -83,10 +89,9 @@ export function TransactionsPage() {
               : ''}
           </p>
           {query.isFetchNextPageError ? (
-            <div role="alert" className="flex items-center gap-3">
-              <span className="text-sm">
-                More transactions could not be loaded.
-              </span>
+            <div role="alert" className="space-y-1">
+              <p className="text-sm">More transactions could not be loaded.</p>
+              <ErrorDetail error={query.error} />
               <Button
                 type="button"
                 variant="outline"

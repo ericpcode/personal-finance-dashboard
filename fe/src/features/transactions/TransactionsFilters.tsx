@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Label } from '@/components/ui/label.tsx'
 import { NativeSelect } from '@/components/ui/native-select.tsx'
+import { ErrorDetail } from '@/features/overview/ErrorDetail.tsx'
 import { accountLabel } from '@/lib/accountLabel.ts'
 import {
   countActiveFilters,
@@ -129,16 +130,19 @@ export function TransactionsFilters({
               )}
           </NativeSelect>
           {accounts.isError && (
-            <p role="alert" className="text-xs text-muted-foreground">
-              Accounts could not be loaded.{' '}
-              <button
-                type="button"
-                className="underline"
-                onClick={() => void accounts.refetch()}
-              >
-                Retry
-              </button>
-            </p>
+            <>
+              <p role="alert" className="text-xs text-muted-foreground">
+                Accounts could not be loaded.{' '}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => void accounts.refetch()}
+                >
+                  Retry
+                </button>
+              </p>
+              <ErrorDetail error={accounts.error} />
+            </>
           )}
         </div>
 
@@ -189,16 +193,19 @@ export function TransactionsFilters({
             </p>
           )}
           {categories.isError && (
-            <p role="alert" className="text-xs text-muted-foreground">
-              Categories could not be loaded.{' '}
-              <button
-                type="button"
-                className="underline"
-                onClick={() => void categories.refetch()}
-              >
-                Retry
-              </button>
-            </p>
+            <>
+              <p role="alert" className="text-xs text-muted-foreground">
+                Categories could not be loaded.{' '}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => void categories.refetch()}
+                >
+                  Retry
+                </button>
+              </p>
+              <ErrorDetail error={categories.error} />
+            </>
           )}
         </div>
 

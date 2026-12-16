@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/card.tsx'
 import { Skeleton } from '@/components/ui/skeleton.tsx'
 import { cn } from '@/lib/utils.ts'
+import { ErrorDetail } from './ErrorDetail.tsx'
 import { errorMessage } from './errorMessage.ts'
 
 type ShellProps = {
@@ -70,7 +71,10 @@ export function CardError({
 }) {
   return (
     <div role="alert" className="space-y-3">
-      <p className="text-sm">{errorMessage(error, what)}</p>
+      <div className="space-y-1">
+        <p className="text-sm">{errorMessage(error, what)}</p>
+        <ErrorDetail error={error} />
+      </div>
       <Button type="button" variant="outline" size="sm" onClick={onRetry}>
         Try again
       </Button>

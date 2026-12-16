@@ -1,6 +1,6 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   accountsFixture,
   jsonResponse,
@@ -72,10 +72,24 @@ describe('unlock screen', () => {
     renderApp()
     const user = await typeToken(GOOD)
     await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    // The server answered, so say that, and give its reference if it sent one.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The token could not be checked. The service is temporarily unavailable.',
+    )
+    expect(window.sessionStorage.getItem(TOKEN_KEY)).toBeNull()
+  })
+
+  it('does not call a server that cannot be reached a wrong token', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockFetch(() => {
+      throw new TypeError('Failed to fetch')
+    })
+    renderApp()
+    const user = await typeToken(GOOD)
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not reach the server',
     )
-    expect(window.sessionStorage.getItem(TOKEN_KEY)).toBeNull()
   })
 
   it('asks for a token when the field is empty, without a request', async () => {
