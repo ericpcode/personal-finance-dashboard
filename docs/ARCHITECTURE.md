@@ -73,6 +73,15 @@ Defined in `be/src/db/schema.ts`; the comments there are the detailed reference.
 - `category_source = manual` is never overwritten by rules or re-syncs.
 - Rule patterns hold real payee data, so they live in the database only.
 
+## Token encryption
+Plaid access tokens are encrypted before they are stored in `plaid_items.access_token_encrypted` (`be/src/security/tokenCrypto.ts`, Node's built-in crypto).
+- **Algorithm:** AES-256-GCM with a random 12-byte IV for every encryption and a 16-byte auth tag.
+- **Key:** `TOKEN_ENCRYPTION_KEY`, base64 that decodes to exactly 32 bytes. Env validation rejects a wrong-length key without printing it.
+- **Payload:** one string, `v1:<iv>:<authTag>:<ciphertext>`, each part base64. The version prefix leaves room for key rotation (not implemented yet).
+- **AAD:** the row's `plaid_item_id` is passed as additional authenticated data. It isn't stored in the payload, so a ciphertext copied to another row fails to decrypt.
+- Decryption fails on a wrong key, wrong AAD, tampered data, or a malformed or unknown-version payload. Errors and logs never include tokens, keys, or payloads.
+- **Losing the key** means stored tokens can't be decrypted: every institution must be re-linked through Plaid Link. Keep a backup of the key outside the repo.
+
 ## Repo structure
 ```
 personal-finance-dashboard/
