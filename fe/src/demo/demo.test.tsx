@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -210,6 +210,141 @@ describe('demo data matches the real API schemas', () => {
     })
   })
 
+  describe('demo spending by month', () => {
+    const cents = (v: string) => BigInt(v.replace('.', ''))
+    const sum = (values: string[]) =>
+      values.reduce((total, v) => total + cents(v), 0n)
+
+    it('every month adds up to its total and to the monthly summary', async () => {
+      const summary = await client.getMonthlySummary()
+      expect(summary.months).toHaveLength(12)
+      for (const { month, expenses } of summary.months) {
+        for (const level of ['top', 'detailed'] as const) {
+          const spending = await client.getSpendingByCategory({ month, level })
+          spendingSchema.parse(spending)
+          expect(spending.level).toBe(level)
+          expect(sum(spending.categories.map((c) => c.amount))).toBe(
+            cents(spending.total),
+          )
+          expect(spending.total).toBe(expenses)
+        }
+      }
+    })
+
+    it('the top level is the detailed level rolled up', async () => {
+      const month = '2026-03'
+      const top = await client.getSpendingByCategory({ month, level: 'top' })
+      const detailed = await client.getSpendingByCategory({
+        month,
+        level: 'detailed',
+      })
+      for (const parent of top.categories) {
+        const children = detailed.categories.filter(
+          (c) => (c.parent_id ?? c.category_id) === parent.category_id,
+        )
+        expect(sum(children.map((c) => c.amount))).toBe(cents(parent.amount))
+      }
+    })
+
+    it('has a drill-down: parents with subcategories, ranked biggest first', async () => {
+      const detailed = await client.getSpendingByCategory({
+        month: '2026-06',
+        level: 'detailed',
+      })
+      expect(detailed.categories.some((c) => c.parent_id !== null)).toBe(true)
+      expect(detailed.categories.find((c) => c.name === 'Rent')).toMatchObject({
+        parent_name: 'Housing',
+      })
+      const amounts = detailed.categories.map((c) => cents(c.amount))
+      expect(amounts).toEqual([...amounts].sort((a, b) => (a < b ? -1 : 1)))
+      const top = await client.getSpendingByCategory({
+        month: '2026-06',
+        level: 'top',
+      })
+      expect(top.categories.every((c) => c.parent_id === null)).toBe(true)
+    })
+
+    it('has one month with a net-refund category, and an Uncategorized row', async () => {
+      const refunded = await client.getSpendingByCategory({
+        month: '2026-01',
+        level: 'top',
+      })
+      expect(refunded.categories.some((c) => !c.amount.startsWith('-'))).toBe(
+        true,
+      )
+      expect(refunded.categories.some((c) => c.category_id === null)).toBe(true)
+    })
+
+    it('returns an empty month outside the twelve, and defaults to this month', async () => {
+      const old = await client.getSpendingByCategory({ month: '2020-01' })
+      expect(old.categories).toEqual([])
+      expect(old.total).toBe('0.00')
+      const now = await client.getSpendingByCategory()
+      expect(now.from).toBe('2026-06-01')
+      expect(now.total).toBe('-2760.00')
+    })
+
+    it('a date range adds up its months, and matches the monthly summary', async () => {
+      const summary = await client.getMonthlySummary()
+      for (const year of ['2025', '2026']) {
+        const inYear = summary.months.filter((m) => m.month.startsWith(year))
+        expect(inYear.length).toBeGreaterThan(0)
+        for (const level of ['top', 'detailed'] as const) {
+          const spending = await client.getSpendingByCategory({
+            from: `${year}-01-01`,
+            to: `${year}-12-31`,
+            level,
+          })
+          spendingSchema.parse(spending)
+          expect(spending.from).toBe(`${year}-01-01`)
+          expect(spending.to).toBe(`${year}-12-31`)
+          expect(sum(spending.categories.map((c) => c.amount))).toBe(
+            cents(spending.total),
+          )
+          expect(cents(spending.total)).toBe(sum(inYear.map((m) => m.expenses)))
+        }
+      }
+    })
+
+    it('a range with no data is empty', async () => {
+      const empty = await client.getSpendingByCategory({
+        from: '2020-01-01',
+        to: '2020-12-31',
+      })
+      expect(empty.categories).toEqual([])
+      expect(empty.total).toBe('0.00')
+    })
+
+    it('rejects a range the way the API does', async () => {
+      await expect(
+        client.getSpendingByCategory({ from: '2026-01-01' }),
+      ).rejects.toMatchObject({ kind: 'bad_request' })
+      await expect(
+        client.getSpendingByCategory({ from: '2026-03-01', to: '2026-01-01' }),
+      ).rejects.toMatchObject({ kind: 'bad_request' })
+      await expect(
+        client.getSpendingByCategory({
+          month: '2026-01',
+          from: '2026-01-01',
+          to: '2026-01-31',
+        }),
+      ).rejects.toMatchObject({ kind: 'bad_request' })
+    })
+
+    it('only uses category ids that exist in the category list', async () => {
+      const ids = new Set(
+        (await client.getCategories()).categories.map((c) => c.id),
+      )
+      const detailed = await client.getSpendingByCategory({
+        month: '2026-02',
+        level: 'detailed',
+      })
+      for (const c of detailed.categories) {
+        if (c.category_id) expect(ids.has(c.category_id)).toBe(true)
+      }
+    })
+  })
+
   it('uses only obviously fake names', async () => {
     const text = JSON.stringify(await client.getAccounts())
     expect(text).toMatch(/Demo/)
@@ -293,6 +428,48 @@ describe('demo mode', () => {
     for (const row of await screen.findAllByRole('rowheader')) {
       expect(row.textContent).not.toMatch(/^TRANSFER/)
     }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('the Spending page works in demo mode: months, drill-down, zero network calls', async () => {
+    const fetchMock = mockFetch(() => {
+      throw new Error('demo mode must not call fetch')
+    })
+    vi.stubEnv('VITE_DEMO', 'true')
+    renderApp({ route: '/spending' })
+    const user = userEvent.setup()
+    const list = await screen.findByRole('list', { name: 'Categories' })
+    expect(within(list).getByText('Housing')).toBeInTheDocument()
+    await user.click(
+      await within(list).findByRole('button', {
+        name: 'Subcategories of Housing',
+      }),
+    )
+    const sub = await screen.findByRole('list', { name: 'Categories' })
+    expect(within(sub).getByText('Rent')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'All categories' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Previous month' }),
+    )
+    expect(
+      await screen.findByRole('list', { name: 'Categories' }),
+    ).toBeInTheDocument()
+    // Whole-year view runs against the demo client too.
+    await user.selectOptions(screen.getByLabelText('Month'), '')
+    expect(
+      await screen.findByRole('button', { name: 'Next year' }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('list', { name: 'Categories' }),
+    ).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Year'), '2025')
+    await waitFor(() =>
+      expect(screen.getByLabelText('Year')).toHaveValue('2025'),
+    )
+    // The demo only has data for its twelve months, so an earlier year is empty.
+    expect(
+      await screen.findByText('No spending recorded for this year.'),
+    ).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

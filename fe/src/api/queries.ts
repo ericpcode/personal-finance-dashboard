@@ -53,6 +53,24 @@ export function useSpendingByCategory() {
 }
 
 /**
+ * Spending for one period at one level: a month (YYYY-MM) or a date range
+ * (from and to, both YYYY-MM-DD). "top" rolls children up into their top-level
+ * category; "detailed" keeps them apart. The previous period stays on screen
+ * (dimmed) while the next one loads.
+ */
+export function useSpendingPeriod(
+  period: { month: string } | { from: string; to: string },
+  level: 'top' | 'detailed',
+) {
+  const client = useApi()
+  return useQuery({
+    queryKey: ['spending-period', period, level],
+    queryFn: () => client.getSpendingByCategory({ ...period, level }),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/**
  * Transactions, newest first, a page at a time by cursor. The filters are part
  * of the query key, so changing a filter starts again from the first page
  * (no stale cursor), while the previous rows stay on screen until the new

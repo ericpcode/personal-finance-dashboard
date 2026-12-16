@@ -10,7 +10,13 @@
  */
 import { ApiError } from '@/api/errors.ts'
 import type { ApiClient, TransactionFilters } from '@/api/types.ts'
-import { addDays, addMonths, dateInZone, monthInZone } from '@/lib/time.ts'
+import {
+  addDays,
+  addMonths,
+  dateInZone,
+  lastDayOfMonth,
+  monthInZone,
+} from '@/lib/time.ts'
 import type {
   AccountsResponse,
   CategoriesResponse,
@@ -200,68 +206,88 @@ export function createDemoData(now: Date = new Date()) {
     })),
   }
 
-  // This month's spending, matching the 2760 total in the monthly summary.
-  const spendingFor = (level: 'top' | 'detailed'): SpendingByCategory => {
-    const rows =
-      level === 'top'
-        ? [
-            {
-              id: 'demo-cat-housing',
-              name: 'Housing',
-              count: 4,
-              amount: -1710,
-            },
-            {
-              id: 'demo-cat-food',
-              name: 'Food and Drink',
-              count: 16,
-              amount: -830,
-            },
-            {
-              id: 'demo-cat-transport',
-              name: 'Transport',
-              count: 5,
-              amount: -180,
-            },
-            { id: null, name: 'Uncategorized', count: 2, amount: -40 },
-          ]
-        : [
-            { id: 'demo-cat-rent', name: 'Rent', count: 1, amount: -1500 },
-            {
-              id: 'demo-cat-groceries',
-              name: 'Groceries',
-              count: 9,
-              amount: -520,
-            },
-            { id: 'demo-cat-dining', name: 'Dining', count: 7, amount: -310 },
-            {
-              id: 'demo-cat-utilities',
-              name: 'Utilities',
-              count: 3,
-              amount: -210,
-            },
-            {
-              id: 'demo-cat-transport',
-              name: 'Transport',
-              count: 5,
-              amount: -180,
-            },
-            { id: null, name: 'Uncategorized', count: 2, amount: -40 },
-          ]
+  // Spending by category for each of the twelve months, in whole dollars
+  // (authoring constants for fake data; the real UI never adds money). Every
+  // month adds up to that month's SPENT figure, which a test checks in cents.
+  // This month is a fixed table; earlier months share fixed rows and split the
+  // rest across groceries, dining, and shopping. One month has a category
+  // whose refunds exceeded its spending, to show it is left out.
+  type Leaf = { id: string | null; count: number; spend: number }
+  const NET_REFUND_MONTH = 6
+  const leavesFor = (index: number): Leaf[] => {
+    if (index === 11) {
+      return [
+        { id: 'demo-cat-rent', count: 1, spend: 1500 },
+        { id: 'demo-cat-groceries', count: 9, spend: 520 },
+        { id: 'demo-cat-dining', count: 7, spend: 310 },
+        { id: 'demo-cat-utilities', count: 3, spend: 210 },
+        { id: 'demo-cat-transport', count: 5, spend: 180 },
+        { id: null, count: 2, spend: 40 },
+      ]
+    }
+    const transport = index === NET_REFUND_MONTH ? -25 : 180
+    const rest = SPENT[index] - (1500 + 210 + 40 + transport)
+    const groceries = Math.floor(rest * 0.5)
+    const dining = Math.floor(rest * 0.3)
+    return [
+      { id: 'demo-cat-rent', count: 1, spend: 1500 },
+      { id: 'demo-cat-groceries', count: 8, spend: groceries },
+      { id: 'demo-cat-dining', count: 6, spend: dining },
+      { id: 'demo-cat-shopping', count: 4, spend: rest - groceries - dining },
+      { id: 'demo-cat-utilities', count: 3, spend: 210 },
+      { id: 'demo-cat-transport', count: 3, spend: transport },
+      { id: null, count: 2, spend: 40 },
+    ]
+  }
+
+  // A month, or a date range (answered in whole months: any month it touches
+  // counts in full, which is fine for fake data).
+  const spendingFor = (
+    request: { month?: string; from?: string; to?: string },
+    level: 'top' | 'detailed',
+  ): SpendingByCategory => {
+    const month = request.month ?? thisMonth
+    const range =
+      request.from && request.to
+        ? { from: request.from, to: request.to }
+        : {
+            from: `${month}-01`,
+            to: month === thisMonth ? today : lastDayOfMonth(month),
+          }
+    const [first, last] = [range.from.slice(0, 7), range.to.slice(0, 7)]
+    const leaves = INCOME.flatMap((_, i) => {
+      const m = monthsAgo(11 - i)
+      return m >= first && m <= last ? leavesFor(i) : []
+    })
+    // Group by the top-level category for the rolled-up level.
+    const groups = new Map<string, Leaf & { key: string | null }>()
+    for (const leaf of leaves) {
+      const key =
+        level === 'top' && leaf.id ? (parentOf(leaf.id) ?? leaf.id) : leaf.id
+      const group = groups.get(String(key))
+      if (group) {
+        group.count += leaf.count
+        group.spend += leaf.spend
+      } else {
+        groups.set(String(key), { ...leaf, key })
+      }
+    }
+    // Biggest spending first, like the API (net refunds sort last).
+    const rows = [...groups.values()].sort((a, b) => b.spend - a.spend)
     return {
-      from: `${thisMonth}-01`,
-      to: today,
+      from: range.from,
+      to: range.to,
       level,
-      total: money(-2760),
-      categories: rows.map(({ id, name, count, amount }) => {
-        const parent = id && level === 'detailed' ? parentOf(id) : null
+      total: money(-rows.reduce((sum, r) => sum + r.spend, 0)),
+      categories: rows.map((r) => {
+        const parent = r.key && level === 'detailed' ? parentOf(r.key) : null
         return {
-          category_id: id,
-          name,
+          category_id: r.key,
+          name: r.key ? (categoryName(r.key) ?? 'Unknown') : 'Uncategorized',
           parent_id: parent,
           parent_name: categoryName(parent),
-          transactions: count,
-          amount: money(amount),
+          transactions: r.count,
+          amount: money(-r.spend),
         }
       }),
     }
@@ -528,7 +554,14 @@ export function createDemoClient(now?: Date): ApiClient {
         (m) => m.month >= (o?.from ?? '') && m.month <= (o?.to ?? '9999-12'),
       ),
     }),
-    getSpendingByCategory: async (o) => data.spendingFor(o?.level ?? 'top'),
+    getSpendingByCategory: async (o) => {
+      // Like the real API, a range needs both ends, and not with a month.
+      if (!!o?.from !== !!o?.to || (o?.from && o.month)) {
+        throw new ApiError('bad_request')
+      }
+      if (o?.from && o.to && o.from > o.to) throw new ApiError('bad_request')
+      return data.spendingFor(o ?? {}, o?.level ?? 'top')
+    },
     getTransactions: async (f: TransactionFilters = {}) => {
       // Like the real API, a category and "uncategorized" can't be combined.
       if (f.uncategorized && f.categoryId) throw new ApiError('bad_request')

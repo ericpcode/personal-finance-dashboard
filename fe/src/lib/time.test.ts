@@ -5,6 +5,7 @@ import {
   APP_TIMEZONE,
   dateInZone,
   isIsoDate,
+  lastDayOfMonth,
   monthInZone,
 } from './time.ts'
 
@@ -78,5 +79,15 @@ describe('isIsoDate', () => {
     ]) {
       expect(isIsoDate(bad)).toBe(false)
     }
+  })
+})
+
+describe('lastDayOfMonth', () => {
+  it('handles month lengths, leap years and December', () => {
+    expect(lastDayOfMonth('2026-01')).toBe('2026-01-31')
+    expect(lastDayOfMonth('2026-02')).toBe('2026-02-28')
+    expect(lastDayOfMonth('2028-02')).toBe('2028-02-29')
+    expect(lastDayOfMonth('2026-04')).toBe('2026-04-30')
+    expect(lastDayOfMonth('2026-12')).toBe('2026-12-31')
   })
 })

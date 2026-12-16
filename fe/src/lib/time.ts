@@ -63,6 +63,14 @@ export function addMonths(month: string, months: number): string {
   return `${moved.getUTCFullYear()}-${pad(moved.getUTCMonth() + 1)}`
 }
 
+/** The last day (YYYY-MM-DD) of a YYYY-MM month. */
+export function lastDayOfMonth(month: string): string {
+  const [year, m] = month.split('-').map(Number)
+  // Day 0 of the next month is the last day of this one.
+  const last = new Date(Date.UTC(year, m, 0)).getUTCDate()
+  return `${month}-${pad(last)}`
+}
+
 /** True for a real calendar date written YYYY-MM-DD (so not 2026-02-30). */
 export function isIsoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)

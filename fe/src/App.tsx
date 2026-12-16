@@ -4,6 +4,7 @@ import { StubPage } from '@/app/StubPage.tsx'
 import { UnlockPage } from '@/auth/UnlockPage.tsx'
 import { useAuth } from '@/auth/AuthProvider.tsx'
 import { OverviewPage } from '@/features/overview/OverviewPage.tsx'
+import { SpendingPage } from '@/features/spending/SpendingPage.tsx'
 import { TransactionsPage } from '@/features/transactions/TransactionsPage.tsx'
 
 function App() {
@@ -15,7 +16,7 @@ function App() {
       <Route element={<AppShell />}>
         <Route index element={<OverviewPage />} />
         <Route path="transactions" element={<TransactionsPage />} />
-        <Route path="spending" element={<StubPage title="Spending" />} />
+        <Route path="spending" element={<SpendingPage />} />
         <Route path="holdings" element={<StubPage title="Holdings" />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

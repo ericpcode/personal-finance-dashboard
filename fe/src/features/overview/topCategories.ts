@@ -3,6 +3,17 @@ import { isNegativeMoney, sumMoney } from '@/lib/money.ts'
 
 export const TOP_CATEGORY_LIMIT = 8
 
+/**
+ * Only categories with net spend (a negative amount). One whose refunds
+ * exceeded its spending has nothing to show. Shared by every page that ranks
+ * spending, so they apply the same rule. Order is kept.
+ */
+export function withNetSpend(
+  categories: SpendingByCategory['categories'],
+): SpendingByCategory['categories'] {
+  return categories.filter((c) => isNegativeMoney(c.amount))
+}
+
 export type CategoryRow = {
   name: string
   /** Signed, as the API sends it (spending is negative). */
@@ -27,7 +38,7 @@ export function selectTopCategories(
   categories: SpendingByCategory['categories'],
   limit: number = TOP_CATEGORY_LIMIT,
 ): CategoryRow[] {
-  const spending = categories.filter((c) => isNegativeMoney(c.amount))
+  const spending = withNetSpend(categories)
   const top = spending.slice(0, limit)
   const uncategorized = spending.find((c) => c.category_id === null)
   if (uncategorized && !top.includes(uncategorized)) {
