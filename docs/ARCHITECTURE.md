@@ -15,7 +15,7 @@ A private personal finance dashboard with a secondary AI chat tab. The dashboard
 | Hosting | Cloud, free tier where possible; backend dockerized (multi-stage image, runs as non-root) |
 | Private access | Tailscale; the hosted backend and UI are reachable only on the owner's tailnet |
 | PR flow | Feature branches, pull requests, squash merge; one PR at a time, each branched from an up-to-date `main` |
-| CI | GitHub Actions on pull requests: install, lint, typecheck, test, and build for `fe/` and `be/` as separate jobs |
+| CI | One GitHub Actions workflow on every pull request and push to `main`. Path-aware `fe` and `be` jobs (install, lint, format check, typecheck, test, build), a migration drift check, a Docker build, and a single required `ci-passed` check. Dependabot weekly. See [CI.md](CI.md) |
 | Packages | npm; `fe/` and `be/` are separate projects (no root package, no workspaces), each with its own lockfile, README, and `.npmrc` pinning the HTTPS registry |
 | TypeScript | Strict mode in both projects. Pinned to 6.0 because typescript-eslint doesn't support TypeScript 7 yet |
 | Lint and format | ESLint (flat config with typescript-eslint) and Prettier in both projects; `.gitattributes` keeps LF line endings |
@@ -182,7 +182,7 @@ personal-finance-dashboard/
 │  ├─ README.md
 │  └─ package.json
 ├─ docs/                      architecture and setup notes
-├─ .github/workflows/         CI (ci.yml); the scheduled sync trigger comes later
+├─ .github/                  CI workflow (workflows/ci.yml) and dependabot.yml
 ├─ docker-compose.yml         local test Postgres only
 ├─ .gitattributes             LF line endings
 └─ .gitignore                 includes plaid-test/ and .env files

@@ -1,24 +1,84 @@
 name: CI
 
+# Runs on every pull request (no workflow-level paths filter), so the
+# `ci-passed` check always reports. The `changes` job decides which project
+# jobs run. See docs/CI.md.
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+# One run per pull request: a new push cancels the superseded run. Pushes to
+# main get one group per commit and are never cancelled.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      fe: ${{ steps.filter.outputs.fe }}
+      be: ${{ steps.filter.outputs.be }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The PR merge commit and its first parent (the base branch tip).
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compute changed projects
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "Push to main: running every job."
+            echo "fe=true" >> "$GITHUB_OUTPUT"
+            echo "be=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # HEAD is the PR merge commit, so HEAD^1 is the base branch tip it
+          # was merged onto: this diff is exactly the PR's changes.
+          git diff --name-only HEAD^1 HEAD > changed.txt
+          echo "Changed files:"
+          cat changed.txt
+
+          fe=false
+          be=false
+          while IFS= read -r file; do
+            case "$file" in
+              # Shared config: affects both projects. Checked first, so
+              # fe/.npmrc and be/.npmrc run both too.
+              .github/workflows/* | .npmrc | */.npmrc | .gitattributes)
+                fe=true
+                be=true
+                ;;
+              fe/*) fe=true ;;
+              be/*) be=true ;;
+            esac
+          done < changed.txt
+
+          echo "fe=$fe" | tee -a "$GITHUB_OUTPUT"
+          echo "be=$be" | tee -a "$GITHUB_OUTPUT"
+
   fe:
     name: Frontend
+    needs: changes
+    if: needs.changes.outputs.fe == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: fe
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -26,12 +86,15 @@ jobs:
           cache-dependency-path: fe/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm run format:check
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
 
   be:
     name: Backend
+    needs: changes
+    if: needs.changes.outputs.be == 'true'
     runs-on: ubuntu-latest
     services:
       # Same fake, local-only credentials as docker-compose.yml.
@@ -53,6 +116,8 @@ jobs:
         working-directory: be
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -60,6 +125,58 @@ jobs:
           cache-dependency-path: be/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm run format:check
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
+      - name: Check for migration drift
+        env:
+          # drizzle.config.ts requires a URL; `generate` never connects.
+          # This is the fake local test database from docker-compose.yml.
+          DATABASE_URL: postgres://pfd_test:pfd_test_password@127.0.0.1:15432/pfd_test
+        run: |
+          set -euo pipefail
+          npm run db:generate
+          drift="$(git status --porcelain --untracked-files=all -- migrations)"
+          if [ -n "$drift" ]; then
+            echo "$drift"
+            echo "::error title=Migration drift::src/db/schema.ts has changes without a migration. Run 'npm --prefix be run db:generate', review the SQL, and commit the files it creates under be/migrations/."
+            exit 1
+          fi
+          echo "No migration drift."
+
+  docker:
+    name: Docker build
+    needs: changes
+    if: needs.changes.outputs.be == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build be/Dockerfile (no push)
+        run: docker build --file be/Dockerfile --tag pfd-be:ci be
+
+  # The single required check for branch protection. Skipped jobs count as
+  # success; a failed or cancelled job fails this one.
+  ci-passed:
+    name: ci-passed
+    if: always()
+    needs: [changes, fe, be, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *)
+                echo "::error::A required job ended with '$result'."
+                exit 1
+                ;;
+            esac
+          done
+          echo "All required jobs passed or were skipped."
