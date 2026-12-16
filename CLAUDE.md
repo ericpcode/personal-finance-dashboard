@@ -54,6 +54,7 @@ Tooling: Vite (fe), Express (be), Vitest, ESLint + Prettier in both projects. Ty
   - `test:` tests
   - `docs:` documentation
   - `chore:` maintenance
+- Commit message and PR title format: the first line is a Conventional Commit of at most 60 characters including the type prefix (hard limit 72, because GitHub truncates longer titles into the PR description), in the imperative mood, with no trailing period. Put details in the body after a blank line, and keep them in the PR description, never in the title. Good: `feat: add account nicknames`, `fix: reject blank account nicknames`. Bad: a title that lists everything the change does.
 - Before suggesting a change is ready, tests, lint, and typecheck must pass.
 - Keep changes focused: one logical change per branch/PR.
 
