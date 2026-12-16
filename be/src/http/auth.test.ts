@@ -2,6 +2,7 @@ import express from 'express'
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
 import { bearerAuth } from './auth.js'
+import { errorHandler } from './errors.js'
 
 const TOKEN = 'fake-api-token-0123456789-abcdefghijklmnop'
 
@@ -11,6 +12,7 @@ function app(token: string | undefined) {
   a.get('/x', (_req, res) => {
     res.json({ ok: true })
   })
+  a.use(errorHandler)
   return a
 }
 
@@ -46,7 +48,12 @@ describe('bearerAuth', () => {
       const res = await req
       expect(res.status, String(header)).toBe(401)
       expect(res.body).toEqual({
-        error: { code: 'unauthorized', message: 'Authentication is required.' },
+        error: {
+          status: 401,
+          code: 'unauthorized',
+          message: 'Authentication is required.',
+          ref: expect.stringMatching(/^[0-9a-f]{8}$/),
+        },
       })
       expect(res.headers['www-authenticate']).toBe('Bearer')
       // The token is never echoed back.

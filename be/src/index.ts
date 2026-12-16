@@ -4,7 +4,9 @@ import {
   requireDatabaseUrl,
 } from './config/env.js'
 import { createDb } from './db/client.js'
+import { checkSchema, logSchemaStatus } from './db/schemaCheck.js'
 import { createApp } from './http/app.js'
+import { consoleLogger } from './http/requestLog.js'
 
 function start(): void {
   // Each of these names the variable only, never its value, and stops startup.
@@ -16,6 +18,11 @@ function start(): void {
   const server = app.listen(env.PORT, env.HOST, () => {
     console.log(`Server listening on port ${env.PORT}`)
   })
+  // Say once, at boot, if the database has not been migrated for this build.
+  // Read-only, never blocks startup, and it never migrates anything.
+  void checkSchema(db)
+    .then((status) => logSchemaStatus(status, consoleLogger))
+    .catch(() => undefined)
 
   const shutdown = () => {
     server.close(() => {

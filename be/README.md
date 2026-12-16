@@ -44,6 +44,20 @@ The server needs `DATABASE_URL` and listens on `HOST` (default `127.0.0.1`) and 
 
 The backup scripts load `be/.env` themselves and need `BACKUP_ENCRYPTION_KEY` (base64, 32 bytes, different from `TOKEN_ENCRYPTION_KEY`). `BACKUP_DIR` defaults to `%USERPROFILE%\finance-backups` and must be outside the repo; `PG_DOCKER_IMAGE` defaults to `postgres:18`. `backup:db` also needs `DATABASE_URL` and Docker; `restore:check` needs Docker and `docker compose up -d test-db`, and never reads `DATABASE_URL`. Files are named `db-<UTC timestamp>.dump.enc` and `tokens-<UTC timestamp>.tokens.enc`; `restore:check` and `restore:tokens` use the newest one when no file is given. Encryption is in `src/security/fileCrypto.ts`; the rest is in `scripts/backup/`. See "Encrypted backups" in `docs/DATABASE.md` for every command and a weekly Task Scheduler example.
 
+## API errors
+
+Every error response is `{ "error": { "status", "code", "reason"?, "message", "ref", "fields"? } }` with fixed text. Send the `ref` (also the `X-Request-Id` header) to find the matching log line, which has the SQLSTATE and source location for a 5xx. Full runbook and log format: `docs/API.md`.
+
+| Status | `code`                | `reason`               | `message`                               | When                                                                                 |
+| ------ | --------------------- | ---------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
+| 400    | `invalid_request`     |                        | The request is not valid.               | Bad, missing, unknown, or repeated parameter (`fields` names them)                   |
+| 401    | `unauthorized`        |                        | Authentication is required.             | No valid bearer token (log: `token_missing` or `token_mismatch`)                     |
+| 404    | `not_found`           |                        | Not found.                              | Unknown path or a method other than GET (log: `unknown_route` or `record_not_found`) |
+| 500    | `internal_error`      |                        | Something went wrong.                   | A bug or an unrecognized failure                                                     |
+| 503    | `service_unavailable` | `schema_out_of_date`   | The service is temporarily unavailable. | Database is behind this build: run `npm run db:migrate`                              |
+| 503    | `service_unavailable` | `database_unavailable` | The service is temporarily unavailable. | Database unreachable or connection dropped                                           |
+| 503    | `service_unavailable` | `query_timeout`        | The service is temporarily unavailable. | A query ran too long                                                                 |
+
 ## Docker
 
 The image is built from `be/` only and runs as the non-root `node` user:

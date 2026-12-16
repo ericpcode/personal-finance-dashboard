@@ -1,66 +1,99 @@
 /**
- * API errors. Responses are { error: { code, message } } with a fixed set of
- * codes and generic messages. Nothing from a caught error (message, stack,
- * SQL, parameters, row data) ever reaches a response or a log.
+ * API errors. Every error response is
+ * { error: { status, code, reason?, message, ref, fields? } } built from the
+ * closed catalog in errorCatalog.ts: the message is fixed text, `reason`
+ * appears only on 503, and `fields` (400 only) names query parameters, never
+ * their values. Nothing from a caught error (message, stack, SQL, parameters,
+ * row data) ever reaches a response or a log; see classify.ts and
+ * requestLog.ts for what is allowed through.
  */
 import type { ErrorRequestHandler, RequestHandler } from 'express'
+import { classifyError, sourceLocation } from './classify.js'
+import {
+  ERROR_CATALOG,
+  type ErrorCode,
+  type LogDetail,
+  type Reason,
+} from './errorCatalog.js'
+import { recordDiagnostics, requestRef } from './requestLog.js'
 
-export type ErrorCode =
-  'invalid_request' | 'unauthorized' | 'not_found' | 'internal_error'
-
-const STATUS: Record<ErrorCode, number> = {
-  invalid_request: 400,
-  unauthorized: 401,
-  not_found: 404,
-  internal_error: 500,
-}
-
-const MESSAGE: Record<ErrorCode, string> = {
-  invalid_request: 'The request is not valid.',
-  unauthorized: 'Authentication is required.',
-  not_found: 'Not found.',
-  internal_error: 'Something went wrong.',
-}
+export type { ErrorCode } from './errorCatalog.js'
 
 /** An error to send to the caller as is. Only names fields, never values. */
 export class ApiError extends Error {
   readonly code: ErrorCode
-  /** Names of the query parameters that were wrong. */
+  /** Names of the query parameters that were wrong (400 only). */
   readonly fields: string[]
+  /** Goes in the log line only, never in the response. */
+  readonly detail?: LogDetail
 
-  constructor(code: ErrorCode, fields: string[] = []) {
-    super(MESSAGE[code])
+  constructor(code: ErrorCode, fields: string[] = [], detail?: LogDetail) {
+    super(ERROR_CATALOG[code].message)
     this.code = code
     this.fields = fields
+    this.detail = detail
   }
 }
 
-export function errorBody(code: ErrorCode, fields: string[] = []) {
+export function errorBody(
+  code: ErrorCode,
+  ref: string,
+  extra: { reason?: Reason; fields?: string[] } = {},
+) {
+  const { status, message } = ERROR_CATALOG[code]
   return {
     error: {
+      status,
       code,
-      message: MESSAGE[code],
-      ...(fields.length > 0 ? { fields } : {}),
+      ...(extra.reason ? { reason: extra.reason } : {}),
+      message,
+      ref,
+      ...(code === 'invalid_request' && extra.fields?.length
+        ? { fields: extra.fields }
+        : {}),
     },
   }
 }
 
-/** Any path under /api that no route answered (including other methods). */
-export const notFoundHandler: RequestHandler = (_req, res) => {
-  res.status(STATUS.not_found).json(errorBody('not_found'))
+/** Any path no route answered (and any other method on an API path). */
+export const notFoundHandler: RequestHandler = (_req, _res, next) => {
+  next(new ApiError('not_found', [], 'unknown_route'))
 }
 
 export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
+  let code: ErrorCode
+  let reason: Reason | undefined
+  let fields: string[] = []
+  let detail: LogDetail | undefined
+  let more: { sqlstate?: string; errorName?: string; at?: string } = {}
+
+  if (error instanceof ApiError) {
+    code = error.code
+    fields = error.fields
+    detail = error.detail
+    if (ERROR_CATALOG[code].status >= 500) {
+      const at = sourceLocation(error.stack)
+      more = at ? { at } : {}
+    }
+  } else {
+    const classified = classifyError(error)
+    code = classified.code
+    reason = classified.reason
+    detail = classified.detail
+    more = {
+      sqlstate: classified.sqlstate,
+      errorName: classified.errorName,
+      at: classified.at,
+    }
+  }
+
+  recordDiagnostics(res, { code, reason, detail, ...more })
   if (res.headersSent) {
+    // Too late to send a body: let Express end the connection.
     next(error)
     return
   }
-  if (error instanceof ApiError) {
-    res.status(STATUS[error.code]).json(errorBody(error.code, error.fields))
-    return
-  }
-  // The error itself is deliberately not logged: it can carry SQL, values,
-  // or connection details.
-  console.error('Request failed (details hidden)')
-  res.status(STATUS.internal_error).json(errorBody('internal_error'))
+  res
+    .status(ERROR_CATALOG[code].status)
+    .json(errorBody(code, requestRef(res), { reason, fields }))
 }

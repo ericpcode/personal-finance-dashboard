@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { RequestHandler } from 'express'
-import { errorBody } from './errors.js'
+import { ApiError } from './errors.js'
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest()
 
@@ -21,6 +21,15 @@ export function bearerAuth(token: string | undefined): RequestHandler {
       return
     }
     res.set('WWW-Authenticate', 'Bearer')
-    res.status(401).json(errorBody('unauthorized'))
+    // The response is the same either way. Only the log line says which:
+    // no bearer token supplied (header absent or not in "Bearer ..." form),
+    // or a token that does not match.
+    next(
+      new ApiError(
+        'unauthorized',
+        [],
+        match ? 'token_mismatch' : 'token_missing',
+      ),
+    )
   }
 }

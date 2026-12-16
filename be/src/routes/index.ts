@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { bearerAuth } from '../http/auth.js'
 import { notFoundHandler } from '../http/errors.js'
+import { recordMount } from '../http/requestLog.js'
 import { accountsRouter } from './accounts.js'
 import { categoriesRouter } from './categories.js'
 import type { RouteContext } from './context.js'
@@ -20,6 +21,12 @@ export function apiRouter(
   token: string | undefined,
 ): Router {
   const router = Router()
+  router.use((req, res, next) => {
+    // Express forgets the mount path when an error unwinds the router, and the
+    // request log wants the full route pattern.
+    recordMount(res, req.baseUrl)
+    next()
+  })
   router.use(bearerAuth(token))
   router.use((_req, res, next) => {
     // Private financial data: never cache it.

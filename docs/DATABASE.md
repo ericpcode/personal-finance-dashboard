@@ -68,7 +68,7 @@ npm --prefix be run db:generate   # after schema changes: creates a new SQL migr
 npm --prefix be run db:migrate    # applies pending migrations to the database in DATABASE_URL
 ```
 
-Migrations are append-only: never edit a migration that has been applied; add a new one. Review the generated SQL before migrating. To inspect the database locally:
+Migrations are append-only: never edit a migration that has been applied; add a new one. Review the generated SQL before migrating. The server never migrates by itself: at startup it only checks (read-only) whether the database has every migration the build ships, and logs `event=startup_schema state=behind pending=N` at error level if not. Until you run `db:migrate`, requests that touch the new columns return `503` with `reason: "schema_out_of_date"` (see `docs/API.md`). The Docker image includes the `migrations/` folder only so it can read the list for that check. To inspect the database locally:
 
 ```powershell
 cd be
