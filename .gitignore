@@ -165,3 +165,8 @@ plaid-test/
 
 # Local compose tweaks (docs/DEPLOYMENT.md, "If the sidecar won't start")
 deploy/docker-compose.override.yml
+
+# rclone config files hold a login token (docs/OFFSITE.md). Never commit them.
+rclone.conf
+*.rclone.conf
+.rclone.conf

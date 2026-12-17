@@ -18,6 +18,12 @@
 #   4. every value the workflow passes starts with public.ecr.aws/
 #   5. the workflow never mentions tailscale (its image is not on that
 #      registry and stays out of CI)
+#   6. the Dockerfile downloads nothing, with ONE exception: the pinned
+#      rclone release from downloads.rclone.org. That download is allowed only
+#      over https, from a versioned URL (never a "current" alias), with
+#      "ARG RCLONE_VERSION=<x.y.z>", a 64-hex SHA256 pinned for each of
+#      RCLONE_SHA256_AMD64 and RCLONE_SHA256_ARM64, and a "sha256sum -c" in
+#      the Dockerfile. ADD with a URL is never allowed. Any other host fails.
 
 set -uo pipefail
 
@@ -89,6 +95,39 @@ done
 # Rule 5: the Tailscale image never goes through CI.
 if grep -qi 'tailscale' <<<"$code"; then
   problem "the workflow must not mention tailscale: its image is not pulled in CI"
+fi
+
+# Rule 6: downloads. Everything else in the build comes from a registry
+# (base images) or apt; the one exception is named here and nowhere else.
+ALLOWED_HOST="downloads.rclone.org"
+if grep -Eq '^ADD[[:space:]]+(--[^[:space:]]+[[:space:]]+)*https?://' <<<"$instructions"; then
+  problem "ADD with a URL is not allowed (it fetches without a checksum)"
+fi
+urls="$(grep -oE "https?://[^[:space:]\"'\\)]+" <<<"$instructions" | sort -u)"
+allowed_used=0
+while IFS= read -r url; do
+  [ -n "$url" ] || continue
+  rest="${url#*://}"
+  host="${rest%%/*}"
+  if [ "$host" != "$ALLOWED_HOST" ]; then
+    problem "the Dockerfile downloads from ${host}; only ${ALLOWED_HOST} (pinned, with a SHA256) is allowed"
+    continue
+  fi
+  allowed_used=1
+  [[ "$url" == https://* ]] || problem "the ${ALLOWED_HOST} download must use https"
+  if [[ "$url" == *current* ]] || [[ "$url" != *'${RCLONE_VERSION}'* && ! "$url" =~ /v[0-9]+\.[0-9]+\.[0-9]+/ ]]; then
+    problem "the ${ALLOWED_HOST} download must use a pinned version (\${RCLONE_VERSION}), not a moving alias"
+  fi
+done <<<"$urls"
+if [ "$allowed_used" -eq 1 ]; then
+  grep -Eq '^ARG[[:space:]]+RCLONE_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' <<<"$instructions" ||
+    problem "the rclone download needs ARG RCLONE_VERSION=<x.y.z>"
+  for arch in AMD64 ARM64; do
+    grep -Eq "^ARG[[:space:]]+RCLONE_SHA256_${arch}=[0-9a-f]{64}$" <<<"$instructions" ||
+      problem "the rclone download needs ARG RCLONE_SHA256_${arch}=<64 lower-case hex digits>"
+  done
+  grep -Eq 'sha256sum[[:space:]]+(-c|--check)' <<<"$instructions" ||
+    problem "the rclone download must be checked with sha256sum -c"
 fi
 
 if [ "$problems" -ne 0 ]; then

@@ -11,7 +11,7 @@ How to run the dashboard on an always-on machine with Docker, reachable **only o
 | 1     | `tailscale`, `web`, `api` (on this PC)     | The scheduled jobs stay native Windows tasks. The active runner stays `local`.    | **No.** Nothing to switch.    |
 | 2     | Stage 1, plus the `jobs` service on demand | `backup:tokens` stays a native task on the PC (the token files exist only there). | Yes, see [Stage 2](#stage-2). |
 
-**Do Stage 1 first.** Do not start Stage 2 on a server until the offsite backup change has landed (see [Backups](#backups)).
+**Do Stage 1 first.** Do not start Stage 2 on a server until offsite copies are set up and a restore from one has worked (`docs/OFFSITE.md`, see [Backups](#backups)).
 
 ## What runs where
 
@@ -163,8 +163,8 @@ The same compose file works. Use systemd timers (`deploy/linux/*.timer`, with th
 
 - `backup-db` writes encrypted files to `BACKUP_DIR`. In the container that is the named volume `backups`, mounted at `/backups`. In Stage 1 the native task keeps writing to the PC's own backup folder, as before.
 - To keep container backups in a folder you can open on the host, add the optional override: `docker compose -f docker-compose.yml -f docker-compose.backups-bind.yml ...`, with `BACKUPS_HOST_DIR` set in `.env`. This is the one bind mount the stack allows, for the `jobs` service only, and it is off by default.
-- **What is at risk until offsite backups exist.** Today the only copies are on the same machine and disk as the stack, plus Neon's own point-in-time restore window. A dead disk, a stolen PC, or ransomware could take the backups with it. Copy the backup folder to another place by hand now and then.
-- **The seam for offsite copies.** Backups are plain encrypted files in one volume, so a later `offsite-copy` job can mount `backups` read-only and push to remote storage without changing how they are made. That job is a separate change.
+- **Offsite copies.** `backup-offsite` uploads new backup files to storage outside the machine with rclone (Google Drive, or any S3-compatible provider). Setup, the first upload, and the checklists are in `docs/OFFSITE.md`. Until it is set up, the only copies are on the same machine and disk as the stack, plus Neon's own point-in-time restore window: a dead disk, a stolen PC, or ransomware could take the backups with it.
+- In the container the job is `docker compose --profile jobs run --rm jobs backup-offsite`. Its rclone config lives in the named volume `rclone_config`, never in `.env` or the repository.
 
 ## Update procedure
 
@@ -176,7 +176,7 @@ From a fresh checkout of `main`:
 
 ## Stage 2
 
-**Wait for the offsite backup change before cutting the jobs over to a server.** On a server, the container's `backups` volume would be the only copy next to the machine it is on.
+**Set up offsite copies, and run `restore:check -- --offsite` successfully, before cutting the jobs over to a server.** On a server, the container's `backups` volume would otherwise be the only copy next to the machine it is on (`docs/OFFSITE.md`).
 
 When you do move the jobs, use the active runner guard (`docs/DATABASE.md`, "Active runner"). The guard is the reason there is no moment when both places run, or neither:
 

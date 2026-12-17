@@ -125,6 +125,64 @@ ARG NGINX_IMAGE=public.ecr.aws/nginx/nginx-unprivileged:stable-alpine
 FROM \${NODE_IMAGE} AS build
 FROM public.ecr.aws/nginx/nginx-unprivileged:stable-alpine AS web" "$WEB_WORKFLOW" 'every FROM must use'
 
+# Rule 6: downloads. Only the pinned rclone release is allowed.
+H64='76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31'
+rclone_block() { # url [sha-amd64] [sha-arm64] [check line]
+  local url="$1" amd="${2-$H64}" arm="${3-$H64}" check="${4-sha256sum -c -}"
+  printf '%s\n' \
+    'ARG RCLONE_VERSION=1.76.1' \
+    "${amd:+ARG RCLONE_SHA256_AMD64=$amd}" \
+    "${arm:+ARG RCLONE_SHA256_ARM64=$arm}" \
+    "RUN curl -fsSL -o /tmp/r.zip \"$url\" \\" \
+    " && echo \"x  /tmp/r.zip\" | $check"
+}
+RURL='https://downloads.rclone.org/v${RCLONE_VERSION}/rclone-v${RCLONE_VERSION}-linux-amd64.zip'
+with() { printf '%s\n%s' "$GOOD_DOCKERFILE" "$1"; }
+
+expect 'the pinned rclone download passes' pass "$(with "$(rclone_block "$RURL")")" "$GOOD_WORKFLOW"
+expect 'a download from another host' fail \
+  "$(with "$(rclone_block 'https://github.com/rclone/rclone/releases/download/v1.76.1/x.zip')")" "$GOOD_WORKFLOW" 'downloads from github.com'
+expect 'a Docker Hub registry URL' fail \
+  "$(with 'RUN curl -fsSL https://registry-1.docker.io/v2/')" "$GOOD_WORKFLOW" 'registry-1.docker.io'
+expect 'a lookalike host' fail \
+  "$(with "$(rclone_block 'https://downloads.rclone.org.example.net/v${RCLONE_VERSION}/x.zip')")" "$GOOD_WORKFLOW" 'downloads from downloads.rclone.org.example.net'
+expect 'the allowed name only in the path' fail \
+  "$(with "$(rclone_block 'https://example.net/downloads.rclone.org/v${RCLONE_VERSION}/x.zip')")" "$GOOD_WORKFLOW" 'downloads from example.net'
+expect 'plain http' fail \
+  "$(with "$(rclone_block 'http://downloads.rclone.org/v${RCLONE_VERSION}/x.zip')")" "$GOOD_WORKFLOW" 'must use https'
+expect 'a moving "current" alias' fail \
+  "$(with "$(rclone_block 'https://downloads.rclone.org/rclone-current-linux-amd64.zip')")" "$GOOD_WORKFLOW" 'pinned version'
+expect 'an unpinned path with no version at all' fail \
+  "$(with "$(rclone_block 'https://downloads.rclone.org/rclone-linux-amd64.zip')")" "$GOOD_WORKFLOW" 'pinned version'
+expect 'a literal pinned version in the URL passes' pass \
+  "$(with "$(rclone_block 'https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-linux-amd64.zip')")" "$GOOD_WORKFLOW"
+expect 'no amd64 checksum' fail "$(with "$(rclone_block "$RURL" '')")" "$GOOD_WORKFLOW" 'RCLONE_SHA256_AMD64'
+expect 'no arm64 checksum' fail "$(with "$(rclone_block "$RURL" "$H64" '')")" "$GOOD_WORKFLOW" 'RCLONE_SHA256_ARM64'
+expect 'a short checksum' fail "$(with "$(rclone_block "$RURL" "${H64:1}")")" "$GOOD_WORKFLOW" 'RCLONE_SHA256_AMD64'
+expect 'an upper-case checksum' fail "$(with "$(rclone_block "$RURL" "${H64^^}")")" "$GOOD_WORKFLOW" 'RCLONE_SHA256_AMD64'
+expect 'a checksum with a non-hex digit' fail "$(with "$(rclone_block "$RURL" "${H64/7/z}")")" "$GOOD_WORKFLOW" 'RCLONE_SHA256_AMD64'
+expect 'the checksum is pinned but never checked' fail "$(with "$(rclone_block "$RURL" "$H64" "$H64" 'tee /dev/null')")" "$GOOD_WORKFLOW" 'sha256sum -c'
+expect 'sha256sum --check is also accepted' pass "$(with "$(rclone_block "$RURL" "$H64" "$H64" 'sha256sum --check -')")" "$GOOD_WORKFLOW"
+expect 'no pinned version argument' fail \
+  "$(with "$(rclone_block "$RURL" | grep -v 'ARG RCLONE_VERSION')")" "$GOOD_WORKFLOW" 'ARG RCLONE_VERSION'
+expect 'a floating version argument' fail \
+  "$(with "$(rclone_block "$RURL" | sed 's/RCLONE_VERSION=1.76.1/RCLONE_VERSION=latest/')")" "$GOOD_WORKFLOW" 'ARG RCLONE_VERSION'
+expect 'ADD from the allowed host' fail \
+  "$(with "$(rclone_block "$RURL")
+ADD https://downloads.rclone.org/v1.76.1/x.zip /tmp/")" "$GOOD_WORKFLOW" 'ADD with a URL'
+expect 'ADD with a flag and another host' fail \
+  "$(with 'ADD --chmod=755 https://example.net/x /usr/bin/x')" "$GOOD_WORKFLOW" 'ADD with a URL'
+expect 'the allowed host plus another download' fail \
+  "$(with "$(rclone_block "$RURL")
+RUN wget https://example.net/tool")" "$GOOD_WORKFLOW" 'downloads from example.net'
+expect 'a URL in a comment is not a download' pass \
+  "$(with '# see https://example.net/docs')" "$GOOD_WORKFLOW"
+expect 'ADD of a local file is fine' pass "$(with 'ADD docker/x.sh /usr/bin/x')" "$GOOD_WORKFLOW"
+# The exception does not loosen the other rules.
+expect 'the exception does not excuse a bad FROM' fail \
+  "$(with "$(rclone_block "$RURL")
+FROM alpine:3 AS other")" "$GOOD_WORKFLOW" 'every FROM must use'
+
 # Every problem is reported, one error line each.
 printf '%s\n' 'FROM node:26-slim' >"$WORK/Dockerfile"
 printf '%s\n' 'nothing' >"$WORK/ci.yml"

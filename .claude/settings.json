@@ -40,7 +40,16 @@
       "Bash(npx drizzle-kit drop:*)",
       "Bash(npx drizzle-kit push:*)",
       "Bash(psql:*)",
-      "Read(~/AppData/Local/plaid-tokens/**)"
+      "Read(~/AppData/Local/plaid-tokens/**)",
+      "Read(~/AppData/Local/pfd-rclone/**)",
+      "Edit(~/AppData/Local/pfd-rclone/**)",
+      "Read(~/AppData/Roaming/rclone/**)",
+      "Edit(~/AppData/Roaming/rclone/**)",
+      "Read(**/rclone.conf)",
+      "Edit(**/rclone.conf)",
+      "Read(**/*.rclone.conf)",
+      "Edit(**/*.rclone.conf)",
+      "Bash(rclone:*)"
     ]
   }
 }

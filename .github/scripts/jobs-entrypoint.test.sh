@@ -45,6 +45,7 @@ check() {
 
 run sync-all;                          check 'sync-all' 0 'dist/scripts/syncAll.js'
 run backup-db;                         check 'backup-db' 0 'dist/scripts/backupDb.js'
+run backup-offsite;                    check 'backup-offsite' 0 'dist/scripts/backupOffsite.js'
 run alerts-check-stale;                check 'alerts-check-stale' 0 'dist/scripts/alertsCheckStale.js'
 run jobs-runner --show;                check 'jobs-runner with an argument' 0 'dist/scripts/jobsRunner.js --show'
 run sync-all --force;                  check 'extra arguments are passed on' 0 'dist/scripts/syncAll.js --force'
@@ -54,7 +55,7 @@ STUB_EXIT=7 run sync-all;              check "the job's exit code is the contain
 
 # Everything else is refused with exit 2 and node is never started. The whole
 # output must be exactly the fixed message, so the typed name is never echoed.
-FIXED='jobs: unknown job (use sync-all, backup-db, alerts-check-stale, or jobs-runner)'
+FIXED='jobs: unknown job (use sync-all, backup-db, backup-offsite, alerts-check-stale, or jobs-runner)'
 refuse() {
   run "$@"
   check "refuses: ${*:-no arguments}" 2 -
@@ -64,6 +65,9 @@ refuse() {
 refuse                                   # no job at all
 refuse backup-tokens                     # PC only: its files do not exist here
 refuse restore-tokens
+refuse backup-offsite-now
+refuse offsite
+refuse rclone
 refuse sh
 refuse node
 refuse '../scripts/syncAll'

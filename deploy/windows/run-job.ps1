@@ -9,7 +9,8 @@
 
   -Mode native     runs the repo's npm script on this PC (Stage 1). Only
                    backup-db needs Docker (it runs pg_dump in a container), so
-                   the other jobs start at once.
+                   the other jobs, including backup-offsite (which needs
+                   rclone, not Docker), start at once.
   -Mode container  runs `docker compose run --rm jobs <job>` (Stage 2). Needs
                    Docker for every job. backup-tokens is never run this way:
                    the Plaid token files exist only on this PC.
@@ -23,7 +24,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('sync-all', 'backup-db', 'backup-tokens', 'alerts-check-stale')]
+  [ValidateSet('sync-all', 'backup-db', 'backup-tokens', 'backup-offsite', 'alerts-check-stale')]
   [string]$Job,
   [ValidateSet('native', 'container')]
   [string]$Mode = 'native',
@@ -55,6 +56,7 @@ $npmScripts = @{
   'sync-all'           = 'sync:all'
   'backup-db'          = 'backup:db'
   'backup-tokens'      = 'backup:tokens'
+  'backup-offsite'     = 'backup:offsite'
   'alerts-check-stale' = 'alerts:check-stale'
 }
 

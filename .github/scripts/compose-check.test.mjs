@@ -122,6 +122,22 @@ test("rendered rules", async (t) => {
     ["a writable api", (c) => (c.services.api.read_only = false), "read-only"],
     ["no memory limit", (c) => delete c.services.api.mem_limit, "memory limit"],
     [
+      "the rclone login volume in the api",
+      (c) =>
+        (c.services.api.volumes = [
+          { type: "volume", source: "rclone_config", target: "/rclone" },
+        ]),
+      "only jobs may",
+    ],
+    [
+      "the backups volume in the web service",
+      (c) =>
+        (c.services.web.volumes = [
+          { type: "volume", source: "backups", target: "/b" },
+        ]),
+      "only jobs may",
+    ],
+    [
       "a stray bind mount",
       (c) =>
         (c.services.api.volumes = [
@@ -268,6 +284,42 @@ test("file rules", async (t) => {
       "deploy/a.md",
       "-----BEGIN PRIVATE KEY-----",
       "private key",
+    ],
+    [
+      "an rclone refresh token",
+      "deploy/a.md",
+      'token = {"access_token":"x","refresh_token":"y"}',
+      "OAuth",
+    ],
+    [
+      "a Google refresh token",
+      "deploy/a.md",
+      "t=" + "1/" + "/0" + "g".repeat(30),
+      "Google refresh token",
+    ],
+    [
+      "a Google client secret",
+      "deploy/a.md",
+      "s=" + "GOC" + "SPX-" + "a".repeat(24),
+      "Google OAuth client secret",
+    ],
+    [
+      "a Google client id",
+      "deploy/a.md",
+      "id=" + "1234567890-" + "a".repeat(28) + ".apps.googleusercontent.com",
+      "Google OAuth client id",
+    ],
+    [
+      "a storage secret key",
+      "deploy/a.conf",
+      "secret_access_key = " + "k".repeat(20),
+      "storage access key",
+    ],
+    [
+      "an rclone remote",
+      "deploy/a.conf",
+      "[store]\ntype = drive\n",
+      "rclone remote",
     ],
     [
       "the socket in text",

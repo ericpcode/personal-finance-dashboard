@@ -16,7 +16,12 @@ import { createAlerterFromEnv } from '../src/alerts/alerter.js'
 import { runStaleCheck } from '../src/alerts/checkStale.js'
 import { createStaleCheckDb } from '../src/alerts/staleDb.js'
 import { parseExpectedKinds, parsePositiveInt } from '../src/alerts/stale.js'
-import { type Env, loadEnv, requireDatabaseUrl } from '../src/config/env.js'
+import {
+  type Env,
+  isOffsiteEnabled,
+  loadEnv,
+  requireDatabaseUrl,
+} from '../src/config/env.js'
 import { createDb } from '../src/db/client.js'
 import { stampedError, stampedLog } from '../src/logging/timestamp.js'
 import { runGuarded, withoutForce } from '../src/jobs/runnerGuard.js'
@@ -83,6 +88,7 @@ async function main(): Promise<number> {
       timeZone: env.APP_TIMEZONE,
       listBackups: (kind) => listBackups(dir, kind),
       expectedKinds: kinds.expected,
+      offsiteEnabled: isOffsiteEnabled(env),
       db,
       limits: {
         storageMb: limit(env, 'STORAGE_LIMIT_MB'),

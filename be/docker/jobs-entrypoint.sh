@@ -16,10 +16,11 @@ if [ "$#" -gt 0 ]; then shift; fi
 case "$job" in
   sync-all) script=syncAll ;;
   backup-db) script=backupDb ;;
+  backup-offsite) script=backupOffsite ;;
   alerts-check-stale) script=alertsCheckStale ;;
   jobs-runner) script=jobsRunner ;;
   *)
-    echo "jobs: unknown job (use sync-all, backup-db, alerts-check-stale, or jobs-runner)" >&2
+    echo "jobs: unknown job (use sync-all, backup-db, backup-offsite, alerts-check-stale, or jobs-runner)" >&2
     exit 2
     ;;
 esac

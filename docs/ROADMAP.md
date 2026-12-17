@@ -41,7 +41,8 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [x] **Docker Compose deployment behind Tailscale**: `deploy/` (tailscale sidecar, nginx web, api, on-demand jobs), run first on the Windows PC with the jobs still native (Stage 1). Procedure and the list of what could not be tested are in `docs/DEPLOYMENT.md`.
 - [ ] **Choose a cloud host**: any machine with Docker works. Building the web image on a 1 GB host may run out of memory, so pair this with CI image publishing.
 - [ ] **Publish images from CI**: build and push `api`, `jobs`, and `web` images to a registry, so a host pulls instead of building.
-- [ ] **Offsite backups**: copy the encrypted backup files to storage outside the machine (a read-only mount of the `backups` volume is the planned seam), with its own alert if copies stop. **The jobs cutover to a server waits for this.**
+- [x] **Offsite backups**: `backup:offsite` copies the encrypted backup files to storage outside the machine with rclone (`docs/OFFSITE.md`), with alerts for a failed upload and for copies gone stale. **The jobs cutover to a server waits for the first upload and a `restore:check -- --offsite` to succeed.**
+- [ ] Offsite follow-up: after the jobs cutover the container's checks expect `db` only, so nothing alerts if the PC's token offsite uploads simply stop running (a failed run still alerts).
 - [ ] **Private access**: Tailscale-only is done in the stack. Decide whether the UI also needs its own login.
 - [x] **Demo mode (frontend)**: `VITE_DEMO=true` or the unlock screen's "Try demo data" serves fake data with no network calls.
 - [ ] **Demo mode (backend)**: a separate database seeded with fake data (`seedFakeData`), so a hosted copy can be shown without real data.
@@ -52,7 +53,7 @@ What is done and what is left. For how the database layer was built, see [DATABA
 
 ### Operations and security
 
-- [ ] Copy backups offsite, keep both encryption keys in a password manager, and run a restore drill periodically.
+- [ ] Keep both encryption keys in a password manager, and run a restore drill periodically.
 - [x] Add alerts for backup failures, with severity levels (P1 to P4) and a closed alert catalog. See `docs/ALERTS.md`.
 - [x] Staleness check (`alerts:check-stale`): `backup_stale`, `sync_stale`, `database_unreachable`, and the weekly storage and Plaid item limit checks, with a scheduled task. See `docs/ALERTS.md`.
 - [ ] A heartbeat outside this PC (for example a ping the staleness check sends to an external service), so a PC that is off all day is noticed.

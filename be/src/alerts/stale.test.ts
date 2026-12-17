@@ -5,6 +5,7 @@ import {
   atLimitWarning,
   BACKUP_STALE_DAYS,
   checkBackups,
+  checkOffsite,
   checkSyncStaleness,
   DAY_MS,
   HOUR_MS,
@@ -382,5 +383,90 @@ describe('checkBackups with expected kinds', () => {
     expect(
       checkBackups({ db: [], tokens: [] }, NOW, ALL_KINDS_EXPECTED),
     ).toEqual(checkBackups({ db: [], tokens: [] }, NOW))
+  })
+})
+
+describe('checkOffsite: the 14-day threshold', () => {
+  const NOW = new Date('2026-12-16T12:00:00Z')
+  const BOTH = { db: true, tokens: true }
+  const stampAgo = (days: number, extraSeconds = 0) =>
+    new Date(NOW.getTime() - days * DAY_MS - extraSeconds * 1000)
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d+/, '')
+
+  it('exactly 14 days is fine, one second over is stale', () => {
+    const fine = checkOffsite(
+      { db: stampAgo(14), tokens: stampAgo(1) },
+      NOW,
+      BOTH,
+    )
+    expect(fine.staleKind).toBeNull()
+    const stale = checkOffsite(
+      { db: stampAgo(14, 1), tokens: stampAgo(1) },
+      NOW,
+      BOTH,
+    )
+    expect(stale.staleKind).toBe('database')
+    expect(stale.staleAgeDays).toBe(14)
+  })
+
+  it('none recorded is stale, with no age', () => {
+    const r = checkOffsite({ db: null, tokens: null }, NOW, BOTH)
+    expect(r.staleKind).toBe('database and tokens')
+    expect(r.staleAgeDays).toBeNull()
+    expect(r.ageDays).toEqual({ database: null, tokens: null })
+  })
+
+  it('names the stale kind, and the oldest age of the stale kinds', () => {
+    const r = checkOffsite(
+      { db: stampAgo(20), tokens: stampAgo(30) },
+      NOW,
+      BOTH,
+    )
+    expect(r.staleKind).toBe('database and tokens')
+    expect(r.staleAgeDays).toBe(30)
+    expect(
+      checkOffsite({ db: stampAgo(1), tokens: stampAgo(20) }, NOW, BOTH)
+        .staleKind,
+    ).toBe('tokens')
+  })
+
+  it('a kind that is not expected is never stale, but its age is reported', () => {
+    const r = checkOffsite({ db: stampAgo(1), tokens: stampAgo(40) }, NOW, {
+      db: true,
+      tokens: false,
+    })
+    expect(r.staleKind).toBeNull()
+    expect(r.ageDays.tokens).toBe(40)
+    expect(
+      checkOffsite({ db: null, tokens: null }, NOW, {
+        db: false,
+        tokens: false,
+      }).staleKind,
+    ).toBeNull()
+  })
+
+  it('a stamp that is not a real date counts as none', () => {
+    expect(
+      checkOffsite({ db: '20261345T000000Z', tokens: stampAgo(1) }, NOW, BOTH)
+        .staleKind,
+    ).toBe('database')
+    expect(
+      checkOffsite({ db: 'garbage', tokens: stampAgo(1) }, NOW, BOTH).staleKind,
+    ).toBe('database')
+  })
+
+  it('a stamp in the future counts as age 0', () => {
+    const future = new Date(NOW.getTime() + DAY_MS)
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d+/, '')
+    expect(
+      checkOffsite({ db: future, tokens: future }, NOW, BOTH).ageDays,
+    ).toEqual({
+      database: 0,
+      tokens: 0,
+    })
   })
 })

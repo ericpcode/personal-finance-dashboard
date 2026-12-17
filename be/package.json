@@ -27,6 +27,7 @@
     "alerts:check-stale": "tsx --env-file=.env scripts/alertsCheckStale.ts",
     "backup:db": "tsx --env-file=.env scripts/backupDb.ts",
     "backup:tokens": "tsx --env-file=.env scripts/backupTokens.ts",
+    "backup:offsite": "tsx --env-file=.env scripts/backupOffsite.ts",
     "restore:check": "tsx --env-file=.env scripts/restoreCheck.ts",
     "restore:tokens": "tsx --env-file=.env scripts/restoreTokens.ts"
   },

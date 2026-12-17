@@ -213,6 +213,7 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm --entrypoint pg_dump pfd-jobs:ci --version
+          docker run --rm --entrypoint rclone pfd-jobs:ci version
           docker run --rm pfd-jobs:ci backup-tokens && exit 1 || test $? -eq 2
           docker run --rm pfd-web:ci nginx -t
           bash .github/scripts/web-smoke.sh pfd-web:ci

@@ -74,6 +74,16 @@ export function checkRendered(
       }
     }
 
+    for (const v of s.volumes ?? []) {
+      // The backups and the rclone login belong to the jobs service alone.
+      if (
+        name !== "jobs" &&
+        ["backups", "rclone_config"].includes(v.source ?? "")
+      ) {
+        bad(`${at} must not mount the ${v.source} volume (only jobs may)`);
+      }
+    }
+
     for (const key of Object.keys(s.environment ?? {})) {
       if (name !== "jobs" && JOBS_ONLY.some((re) => re.test(key)))
         bad(`${at} must not be given ${key} (only jobs may)`);
@@ -147,6 +157,19 @@ const SECRET_PATTERNS = [
     "a Discord webhook",
   ],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "a private key"],
+  [/"refresh_token"\s*:/i, "an OAuth refresh token (an rclone config?)"],
+  [/"access_token"\s*:/i, "an OAuth access token (an rclone config?)"],
+  [/\b1\/\/0[0-9A-Za-z_-]{20,}/, "a Google refresh token"],
+  [/GOCSPX-[A-Za-z0-9_-]{10,}/, "a Google OAuth client secret"],
+  [
+    /\b[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com/,
+    "a Google OAuth client id",
+  ],
+  [
+    /^\s*(secret_access_key|access_key_id|application_key)\s*=\s*\S+/im,
+    "a storage access key (an rclone config?)",
+  ],
+  [/^\s*type\s*=\s*(drive|s3|b2)\s*$/im, "an rclone remote definition"],
   [
     /postgres(ql)?:\/\/(?!USER:PASSWORD@)[^\s:@/]+:[^\s@]{3,}@/,
     "a database URL with a password",

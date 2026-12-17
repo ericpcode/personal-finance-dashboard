@@ -6,12 +6,14 @@ import { count, eq, sql } from 'drizzle-orm'
 import type { Database } from '../db/client.js'
 import { jobRuns, plaidItems } from '../db/schema.js'
 import { SYNC_ALL_JOB } from '../jobs/jobRuns.js'
+import { readOffsiteNewest } from '../jobs/offsiteState.js'
 import type { StaleCheckDb } from './checkStale.js'
 
 export function createStaleCheckDb(
   db: Pick<Database, 'select' | 'execute'>,
 ): StaleCheckDb {
   return {
+    readOffsiteNewest: () => readOffsiteNewest(db),
     async readSyncRun() {
       const [row] = await db
         .select({
