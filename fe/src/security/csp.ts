@@ -27,6 +27,28 @@ export function buildCsp(apiOrigin?: string): string {
   ].join('; ')
 }
 
+/**
+ * The same policy as an HTTP header, which (unlike the <meta> tag) can also
+ * say frame-ancestors. Served by the web image's nginx (fe/nginx/).
+ */
+export function buildCspHeader(apiOrigin?: string): string {
+  return `${buildCsp(apiOrigin)}; frame-ancestors 'none'`
+}
+
+/**
+ * An nginx config line that sends the header. Inside a double-quoted nginx
+ * string a double quote, a backslash, or a dollar sign (nginx expands it as a
+ * variable) would change the meaning, so a value holding one is refused. The
+ * policy built here never does.
+ */
+export function cspNginxSnippet(apiOrigin?: string): string {
+  const value = buildCspHeader(apiOrigin)
+  if (/["\\$\n]/.test(value)) {
+    throw new Error('CSP value cannot be written as an nginx string')
+  }
+  return `add_header Content-Security-Policy "${value}" always;\n`
+}
+
 /** Reduce a base URL such as "https://api.example.com/x" to its origin. */
 export function originOf(baseUrl: string | undefined): string | undefined {
   if (!baseUrl) return undefined

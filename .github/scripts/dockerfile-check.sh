@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
-# Static check (no Docker, no network) that be/Dockerfile takes its Node base
-# image from a build argument, and that CI's value for that argument is the
-# same image and tag as the default, so the two cannot drift apart.
+# Static check (no Docker, no network) that a Dockerfile takes its base images
+# from build arguments, and that CI's values for those arguments are the same
+# images and tags as the defaults (so the two cannot drift apart) and come from
+# Amazon's public registry (so CI never pulls from Docker Hub).
 #
 # Usage: dockerfile-check.sh [Dockerfile] [workflow]
 #   defaults: be/Dockerfile and .github/workflows/ci.yml
 # Exits 1, with one ::error:: line per problem, if any rule is broken:
-#   1. the first instruction is "ARG NODE_IMAGE=<default image>"
-#   2. every FROM is "FROM ${NODE_IMAGE} ..." (none names an image directly)
-#   3. the workflow passes exactly one "--build-arg NODE_IMAGE=<image>" and
-#      its name and tag (the part after the last "/") equal the default's
+#   1. the first instruction is "ARG NODE_IMAGE=<default image>"; any other
+#      base image argument (for example NGINX_IMAGE) is declared the same way,
+#      before the first FROM
+#   2. every FROM is "FROM ${NODE_IMAGE} ..." or uses another declared
+#      argument (none names an image directly)
+#   3. the workflow passes "--build-arg <ARG>=<image>" for every declared
+#      argument, and each value's name and tag (the part after the last "/")
+#      equal the default's
+#   4. every value the workflow passes starts with public.ecr.aws/
+#   5. the workflow never mentions tailscale (its image is not on that
+#      registry and stays out of CI)
 
 set -uo pipefail
 
@@ -26,36 +34,64 @@ problem() {
 # Instructions only: no comments, no blank lines.
 instructions="$(grep -Ev '^[[:space:]]*(#|$)' "$DOCKERFILE")"
 
-# Rule 1: the first instruction declares the argument and its default.
+# Rule 1: the first instruction declares NODE_IMAGE and its default.
 first="$(head -n 1 <<<"$instructions")"
-default=""
+declare -A defaults=()
 if [[ "$first" =~ ^ARG[[:space:]]+NODE_IMAGE=([^[:space:]]+)$ ]]; then
-  default="${BASH_REMATCH[1]}"
+  defaults[NODE_IMAGE]="${BASH_REMATCH[1]}"
 else
   problem "the first instruction of the Dockerfile must be ARG NODE_IMAGE=<default image>, found: ${first:-nothing}"
 fi
+# Other base image arguments: ARG lines before the first FROM.
+while IFS= read -r line; do
+  [[ "$line" =~ ^FROM[[:space:]] ]] && break
+  if [[ "$line" =~ ^ARG[[:space:]]+([A-Z][A-Z0-9_]*_IMAGE)=([^[:space:]]+)$ ]]; then
+    defaults[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
+  fi
+done <<<"$instructions"
 
-# Rule 2: every stage starts from the argument.
+# Rule 2: every stage starts from a declared argument.
 froms="$(grep -E '^FROM[[:space:]]' <<<"$instructions")"
 [ -n "$froms" ] || problem "the Dockerfile has no FROM line"
 while IFS= read -r line; do
   [ -n "$line" ] || continue
-  [[ "$line" =~ ^FROM[[:space:]]+\$\{NODE_IMAGE\}([[:space:]]|$) ]] ||
-    problem "every FROM must use \${NODE_IMAGE}, found: $line"
+  if [[ "$line" =~ ^FROM[[:space:]]+\$\{([A-Z0-9_]+)\}([[:space:]]|$) ]] && [ -n "${defaults[${BASH_REMATCH[1]}]:-}" ]; then
+    continue
+  fi
+  problem "every FROM must use \${NODE_IMAGE} (or another ARG declared before the first FROM), found: $line"
 done <<<"$froms"
 
-# Rule 3: the workflow's value is the same image and tag as the default.
-args="$(grep -Ev '^[[:space:]]*#' "$WORKFLOW" | grep -oE -- '--build-arg[[:space:]]+NODE_IMAGE=[^[:space:]]+')"
-if [ -z "$args" ] || [ "$(wc -l <<<"$args")" -ne 1 ]; then
-  problem "the workflow must pass --build-arg NODE_IMAGE=<image> exactly once"
-elif [ -n "$default" ]; then
-  value="${args##*NODE_IMAGE=}"
-  if [ "${value##*/}" != "${default##*/}" ]; then
-    problem "CI's NODE_IMAGE (${value##*/}) must be the same image and tag as the Dockerfile default (${default##*/})"
+# Rules 3 and 4: the workflow's values.
+code="$(grep -Ev '^[[:space:]]*#' "$WORKFLOW")"
+shown=""
+shown_node=""
+for arg in NODE_IMAGE "${!defaults[@]}"; do
+  [ "$arg" = NODE_IMAGE ] && [ -n "$shown_node" ] && continue
+  [ "$arg" = NODE_IMAGE ] && shown_node=1
+  default="${defaults[$arg]:-}"
+  values="$(grep -oE -- "--build-arg[[:space:]]+${arg}=[^[:space:]]+" <<<"$code" | sed -E "s/^.*${arg}=//")"
+  if [ -z "$values" ]; then
+    problem "the workflow must pass --build-arg ${arg}=<image> at least once"
+    continue
   fi
+  while IFS= read -r value; do
+    if [ -n "$default" ] && [ "${value##*/}" != "${default##*/}" ]; then
+      problem "CI's ${arg} (${value##*/}) must be the same image and tag as the Dockerfile default (${default##*/})"
+    fi
+    case "$value" in
+      public.ecr.aws/*) ;;
+      *) problem "CI's ${arg} must come from public.ecr.aws, found: ${value}" ;;
+    esac
+    shown="$value"
+  done <<<"$values"
+done
+
+# Rule 5: the Tailscale image never goes through CI.
+if grep -qi 'tailscale' <<<"$code"; then
+  problem "the workflow must not mention tailscale: its image is not pulled in CI"
 fi
 
 if [ "$problems" -ne 0 ]; then
   exit 1
 fi
-echo "Dockerfile check passed: default ${default}, CI uses ${value}."
+echo "Dockerfile check passed: ${DOCKERFILE##*/}, CI uses ${shown}."

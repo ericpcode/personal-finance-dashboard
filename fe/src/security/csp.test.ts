@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildCsp, originOf } from './csp.ts'
+import { buildCsp, buildCspHeader, cspNginxSnippet, originOf } from './csp.ts'
 
 describe('buildCsp', () => {
   it('allows only this origin by default', () => {
@@ -35,5 +35,45 @@ describe('originOf', () => {
     expect(originOf('')).toBeUndefined()
     expect(originOf('not a url')).toBeUndefined()
     expect(originOf('javascript:alert(1)')).toBeUndefined()
+  })
+})
+
+describe('buildCspHeader', () => {
+  it('is the meta policy plus frame-ancestors none, and nothing else', () => {
+    expect(buildCspHeader()).toBe(`${buildCsp()}; frame-ancestors 'none'`)
+    expect(buildCspHeader('https://api.example.com')).toBe(
+      `${buildCsp('https://api.example.com')}; frame-ancestors 'none'`,
+    )
+  })
+
+  it('keeps the same-origin default the web image uses', () => {
+    const header = buildCspHeader()
+    expect(header).toContain("connect-src 'self';")
+    expect(header).toContain("default-src 'none'")
+    expect(header).not.toMatch(/unsafe-|https?:\/\/|\*/)
+    expect(header.match(/frame-ancestors/g)).toHaveLength(1)
+  })
+})
+
+describe('cspNginxSnippet', () => {
+  it('is one add_header line with the header value, ending in a newline', () => {
+    const snippet = cspNginxSnippet()
+    expect(snippet).toBe(
+      `add_header Content-Security-Policy "${buildCspHeader()}" always;\n`,
+    )
+    expect(snippet.trimEnd().split('\n')).toHaveLength(1)
+  })
+
+  it('holds nothing nginx would treat specially inside a quoted string', () => {
+    const value = /"(.*)"/.exec(cspNginxSnippet())?.[1] ?? ''
+    expect(value).not.toMatch(/["\\$\n]/)
+  })
+
+  it('refuses a value that would break out of the string', () => {
+    // An API origin is reduced by originOf first, so this cannot happen from
+    // the build; the check is the second line of defence.
+    expect(() => cspNginxSnippet('https://a.example/";x')).toThrow(
+      /nginx string/,
+    )
   })
 })

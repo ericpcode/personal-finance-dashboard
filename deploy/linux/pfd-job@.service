@@ -1,0 +1,17 @@
+# Runs one job in the jobs container: "systemctl start pfd-job@sync-all".
+# The instance name after the @ is the job: sync-all, backup-db,
+# alerts-check-stale (never backup-tokens: its files are only on the PC).
+# Install: docs/DEPLOYMENT.md, "On a Linux host". Edit WorkingDirectory first.
+[Unit]
+Description=Personal finance dashboard job %i
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# The folder that holds docker-compose.yml and .env.
+WorkingDirectory=/opt/pfd/deploy
+ExecStart=/usr/bin/docker compose --profile jobs run --rm jobs %i
+# A hung job is stopped rather than left holding memory.
+TimeoutStartSec=2h

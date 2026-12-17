@@ -38,14 +38,17 @@ What is done and what is left. For how the database layer was built, see [DATABA
 
 ### Hosting and access
 
-- [ ] **Hosting**: choose a host for the backend container that can join Tailscale, and decide how the frontend is served. Run production migrations as a separate step (the runtime image does not include `be/migrations/`). Move secrets into the host's environment.
-- [ ] **Private access**: Tailscale-only. Decide whether the UI also needs its own login.
+- [x] **Docker Compose deployment behind Tailscale**: `deploy/` (tailscale sidecar, nginx web, api, on-demand jobs), run first on the Windows PC with the jobs still native (Stage 1). Procedure and the list of what could not be tested are in `docs/DEPLOYMENT.md`.
+- [ ] **Choose a cloud host**: any machine with Docker works. Building the web image on a 1 GB host may run out of memory, so pair this with CI image publishing.
+- [ ] **Publish images from CI**: build and push `api`, `jobs`, and `web` images to a registry, so a host pulls instead of building.
+- [ ] **Offsite backups**: copy the encrypted backup files to storage outside the machine (a read-only mount of the `backups` volume is the planned seam), with its own alert if copies stop. **The jobs cutover to a server waits for this.**
+- [ ] **Private access**: Tailscale-only is done in the stack. Decide whether the UI also needs its own login.
 - [x] **Demo mode (frontend)**: `VITE_DEMO=true` or the unlock screen's "Try demo data" serves fake data with no network calls.
 - [ ] **Demo mode (backend)**: a separate database seeded with fake data (`seedFakeData`), so a hosted copy can be shown without real data.
-- [ ] **Scheduled jobs**: decide whether they stay on the local machine or move to the host.
 - [x] **Active runner guard**: a `jobs_active_runner` setting (`local` or `container`) and a per-run identity (`JOBS_RUNNER_ID`) so the scheduled jobs never run twice; `jobs:runner` shows or changes it, and `--force` bypasses it. See `docs/DATABASE.md`.
 - [ ] **Watch the token backup after the jobs cutover**: the PC's `backup:tokens` is not guarded, but its staleness is only checked by `alerts:check-stale`, which the PC skips once the active runner is `container`. Add a PC-side check for token backups (or a heartbeat), so a PC task that stops running is noticed.
-- [ ] **Containerized `jobs` service**: schedule three jobs (`sync:all`, `backup:db`, `alerts:check-stale`) in a container with `JOBS_RUNNER_ID=container` and `BACKUP_KINDS_EXPECTED=db` (`backup:tokens` stays on the PC), then cut over with `jobs:runner -- --set container` (rollback: `--set local`).
+- [x] **Containerized `jobs` service (built)**: the image, entrypoint, compose service, Windows wrapper, and Linux timers exist (`docs/DEPLOYMENT.md`).
+- [ ] **Jobs cutover (Stage 2)**: schedule the container jobs, prove them with `--force`, then `jobs:runner -- --set container` (rollback: `--set local`); `backup:tokens` stays on the PC. **Wait for offsite backups first.**
 
 ### Operations and security
 

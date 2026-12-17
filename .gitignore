@@ -162,3 +162,6 @@ plaid-test/
 *.dump.enc
 *.tokens.enc
 *.enc.*.partial
+
+# Local compose tweaks (docs/DEPLOYMENT.md, "If the sidecar won't start")
+deploy/docker-compose.override.yml
