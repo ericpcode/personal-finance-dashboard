@@ -232,4 +232,7 @@ if ($onWindows) {
 
 Remove-Item -Recurse -Force $work
 Write-Output ("{0} of {1} checks passed." -f ($checks - $failures), $checks)
+# An explicit exit: the CI step exits with $LASTEXITCODE, which would otherwise
+# still hold the code of the last child process (a deliberate failure case).
 if ($failures -ne 0) { exit 1 }
+exit 0
