@@ -8,6 +8,9 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script = Join-Path $here 'run-job.ps1'
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("run-job-test-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
+# A repository path that is valid on every platform (it need not exist).
+$repo = Join-Path $work 'repo'
+$backendDir = [regex]::Escape((Join-Path $repo 'be'))
 $shell = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
 
 # Stand-in docker: `docker info` fails the first $env:STUB_FAILS times (counted
@@ -50,7 +53,7 @@ function Run([string[]]$Arguments, [int]$Fails = 0, [string]$ExitCode = '') {
   $env:STUB_DIR = $dir; $env:STUB_FAILS = "$Fails"; $env:STUB_EXIT = $ExitCode
   $all = @('-NoProfile', '-File', $script) + $Arguments + @(
     '-DockerCommand', (Join-Path $work 'docker.ps1'), '-NpmCommand', (Join-Path $work 'npm.ps1'),
-    '-RepoRoot', 'C:\repo', '-PollSeconds', '1')
+    '-RepoRoot', $repo, '-PollSeconds', '1')
   $ErrorActionPreference = 'Continue'
   $out = & $shell @all 2>&1 | Out-String
   $code = $LASTEXITCODE
@@ -65,7 +68,7 @@ $r = Run @('-Job', 'sync-all')
 Check 'native sync-all exits 0' ($r.Code -eq 0) $r.Out
 Check 'native sync-all never asks docker' ($r.Docker.Count -eq 0) ($r.Docker -join ',')
 Check 'native sync-all runs the npm script' (($r.Npm -join '') -match 'run sync:all$') ($r.Npm -join ',')
-Check 'native sync-all passes --prefix be' (($r.Npm -join '') -match '--prefix C:\\repo.be run') ($r.Npm -join ',')
+Check 'native sync-all passes --prefix be' (($r.Npm -join '') -match "--prefix $backendDir run") ($r.Npm -join ',')
 Check 'start and end are logged' (($r.Out -match 'run-job: start job=sync-all mode=native') -and ($r.Out -match 'end job=sync-all exit=0')) $r.Out
 Check 'log lines are UTC-stamped' ($r.Out -match '\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ run-job: ') $r.Out
 
