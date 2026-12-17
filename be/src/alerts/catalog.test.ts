@@ -11,10 +11,16 @@ import {
 } from './catalog.js'
 
 const EXPECTED: Record<string, string[]> = {
-  P1: ['backup_stale', 'sync_total_failure', 'database_unreachable'],
+  P1: [
+    'backup_stale',
+    'sync_total_failure',
+    'database_unreachable',
+    'offsite_copy_too_old',
+  ],
   P2: [
     'backup_db_failed',
     'backup_tokens_failed',
+    'offsite_upload_failed',
     'sync_partial_failure',
     'plaid_item_needs_attention',
     'plaid_investments_unavailable',
@@ -35,7 +41,7 @@ describe('the alert catalog', () => {
       const ids = ALERT_IDS.filter((id) => ALERTS[id].severity === severity)
       expect(ids.sort()).toEqual([...EXPECTED[severity]!].sort())
     }
-    expect(ALERT_IDS).toHaveLength(14)
+    expect(ALERT_IDS).toHaveLength(16)
   })
 
   it('a single failed backup is P2, and only staleness is P1', () => {

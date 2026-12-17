@@ -20,6 +20,7 @@ import type { AlertId } from './catalog.js'
 import {
   atLimitWarning,
   checkBackups,
+  checkOffsite,
   checkSyncStaleness,
   isMonday,
   percentUsed,
@@ -30,6 +31,8 @@ import {
 } from './stale.js'
 
 export interface StaleCheckDb {
+  /** The recorded newest offsite copy per kind (UTC stamps), or null. */
+  readOffsiteNewest(): Promise<{ db: string | null; tokens: string | null }>
   readSyncRun(): Promise<SyncRunRow | null>
   databaseSizeBytes(): Promise<bigint>
   plaidItemCount(): Promise<number>
@@ -42,6 +45,11 @@ export interface StaleCheckOptions {
   listBackups(kind: BackupFileKind): Promise<string[]>
   /** Which backup kinds to expect. Defaults to both (database and tokens). */
   expectedKinds?: ExpectedKinds
+  /**
+   * True when offsite copies are switched on (OFFSITE_REMOTE is set). Off by
+   * default: the offsite check then does nothing.
+   */
+  offsiteEnabled?: boolean
   /** Absent when no database is configured: the database checks are skipped. */
   db?: StaleCheckDb
   limits: { storageMb?: number; plaidItems?: number }
@@ -98,6 +106,9 @@ export async function runStaleCheck(
 
   // 2. Database checks.
   if (!o.db) {
+    if (o.offsiteEnabled) {
+      o.log('Check: offsite copies cannot be checked without a database')
+    }
     o.log('Check: no database configured; sync and limit checks skipped')
     return { raised, skippedDatabase: true }
   }
@@ -123,6 +134,34 @@ export async function runStaleCheck(
         o.log(`Check: ${what} unavailable (query failed)`)
       }
       return undefined
+    }
+  }
+
+  // Offsite copies: from what backup:offsite recorded, no network. A kind
+  // whose local backup is already stale is left to backup_stale, so one
+  // cause does not raise two alerts.
+  if (o.offsiteEnabled) {
+    const newest = await step('offsite state', () => db.readOffsiteNewest())
+    if (newest !== undefined) {
+      const localStale = {
+        db: backups.staleKind?.includes('database') ?? false,
+        tokens: backups.staleKind?.includes('tokens') ?? false,
+      }
+      const offsite = checkOffsite(newest, o.now, {
+        db: expected.db && !localStale.db,
+        tokens: expected.tokens && !localStale.tokens,
+      })
+      o.log(
+        `Check: newest offsite copy: database ${age(offsite.ageDays.database, expected.db)}, tokens ${age(offsite.ageDays.tokens, expected.tokens)}`,
+      )
+      if (offsite.staleKind) {
+        await raise('offsite_copy_too_old', {
+          backupKind: offsite.staleKind,
+          ...(offsite.staleAgeDays === null
+            ? {}
+            : { ageDays: offsite.staleAgeDays }),
+        })
+      }
     }
   }
 

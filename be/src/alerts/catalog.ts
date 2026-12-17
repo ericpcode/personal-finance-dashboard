@@ -74,6 +74,12 @@ export const ALERTS = {
     hint: 'Check that the database is up and DATABASE_URL is correct.',
     fields: [],
   },
+  offsite_copy_too_old: {
+    severity: 'P1',
+    title: 'Offsite backup copy is out of date',
+    hint: 'The newest backup copied offsite is more than 14 days old, or none is recorded. Run npm run backup:offsite by hand, and check the rclone login and the scheduled task.',
+    fields: ['backupKind', 'ageDays'],
+  },
 
   // P2: act in a day or two
   backup_db_failed: {
@@ -86,6 +92,12 @@ export const ALERTS = {
     severity: 'P2',
     title: 'Token backup failed',
     hint: 'Run npm run backup:tokens by hand to see the error.',
+    fields: [],
+  },
+  offsite_upload_failed: {
+    severity: 'P2',
+    title: 'Offsite backup copy failed',
+    hint: 'Run npm run backup:offsite by hand to see the error. The rclone login may have expired: run rclone config again.',
     fields: [],
   },
   sync_partial_failure: {

@@ -99,6 +99,12 @@ Check 'container uses compose run --rm jobs' ($compose -match '--profile jobs ru
 Check 'container uses the deploy files' (($compose -match 'deploy.docker-compose\.yml') -and ($compose -match 'deploy.\.env')) $compose
 Check 'container mode does not call npm' ($r.Npm.Count -eq 0) ''
 
+# 5b. backup-offsite: native needs rclone but not Docker; container waits for Docker.
+$r = Run @('-Job', 'backup-offsite')
+Check 'native backup-offsite runs without docker' (($r.Code -eq 0) -and ($r.Docker.Count -eq 0) -and (($r.Npm -join '') -match 'run backup:offsite$')) $r.Out
+$r = Run @('-Job', 'backup-offsite', '-Mode', 'container') -Fails 1
+Check 'container backup-offsite waits for docker, then runs the job' (((Calls $r.Docker 'info') -eq 2) -and ((($r.Docker | Where-Object { $_ -like 'compose*' }) -join '') -match 'jobs backup-offsite$')) ($r.Docker -join ',')
+
 # 6. backup-tokens is never run in a container.
 $r = Run @('-Job', 'backup-tokens', '-Mode', 'container')
 Check 'backup-tokens refused in a container (exit 2)' ($r.Code -eq 2) "code=$($r.Code)"

@@ -157,6 +157,65 @@ export function checkBackups(
   }
 }
 
+/** An offsite copy older than this (strictly) is stale. */
+export const OFFSITE_STALE_DAYS = 14
+
+export interface OffsiteCheck {
+  /** Age in whole days of each kind's newest offsite copy, or null if none. */
+  ageDays: { database: number | null; tokens: number | null }
+  staleKind: BackupKindValue | null
+  staleAgeDays: number | null
+}
+
+/**
+ * The newest confirmed offsite copy of each kind, as the UTC stamp that
+ * backup:offsite recorded (20261215T030000Z), or null for none. A kind not in
+ * `expected` is never stale. A copy is stale when it is more than 14 days
+ * old or there is none. A stamp that is not a real date counts as none.
+ */
+export function checkOffsite(
+  newest: { db: string | null; tokens: string | null },
+  now: Date,
+  expected: ExpectedKinds,
+): OffsiteCheck {
+  const time = (stamp: string | null, kind: BackupFileKind) =>
+    stamp === null
+      ? null
+      : parseBackupTime(
+          kind === 'db' ? `db-${stamp}.dump.enc` : `tokens-${stamp}.tokens.enc`,
+          kind,
+        )
+  const t = { db: time(newest.db, 'db'), tokens: time(newest.tokens, 'tokens') }
+  const age = {
+    database: t.db ? ageMs(t.db, now) : null,
+    tokens: t.tokens ? ageMs(t.tokens, now) : null,
+  }
+  const limit = OFFSITE_STALE_DAYS * DAY_MS
+  const dbStale = expected.db && (age.database === null || age.database > limit)
+  const tokensStale =
+    expected.tokens && (age.tokens === null || age.tokens > limit)
+  const staleKind: BackupKindValue | null =
+    dbStale && tokensStale
+      ? 'database and tokens'
+      : dbStale
+        ? 'database'
+        : tokensStale
+          ? 'tokens'
+          : null
+  const staleAges = [
+    ...(dbStale && age.database !== null ? [age.database] : []),
+    ...(tokensStale && age.tokens !== null ? [age.tokens] : []),
+  ]
+  return {
+    ageDays: {
+      database: age.database === null ? null : wholeDays(age.database),
+      tokens: age.tokens === null ? null : wholeDays(age.tokens),
+    },
+    staleKind,
+    staleAgeDays: staleAges.length ? wholeDays(Math.max(...staleAges)) : null,
+  }
+}
+
 export interface SyncRunRow {
   /** The first recorded attempt of the job. */
   createdAt: Date

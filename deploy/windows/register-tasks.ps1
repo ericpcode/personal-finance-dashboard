@@ -8,7 +8,7 @@
   alone (it says so) unless you also pass -Replace. Nothing is ever deleted.
 
   Times are this PC's local time. The schedule is meant for US Eastern: set the
-  PC's time zone to Eastern, or convert the times with -SyncTime, -BackupTime, -TokensTime and -AlertsTime.
+  PC's time zone to Eastern, or convert the times with -SyncTime, -BackupTime, -TokensTime, -OffsiteTime and -AlertsTime.
 
   Stage 1 (the default): the jobs run natively and the task names match
   docs/DATABASE.md and docs/ALERTS.md. Stage 2 (-Mode container): backup-tokens
@@ -27,6 +27,7 @@ param(
   [string]$SyncTime = '06:00',
   [string]$BackupTime = '03:00',
   [string]$TokensTime = '03:05',
+  [string]$OffsiteTime = '04:00',
   [string]$AlertsTime = '19:00',
   [switch]$Apply,
   [switch]$Replace
@@ -47,8 +48,19 @@ $tasks = @(
   @{ Name = 'finance-sync-all'; Job = 'sync-all'; Mode = $Mode; Day = 'Daily'; Time = $SyncTime },
   @{ Name = 'finance-backup-db'; Job = 'backup-db'; Mode = $Mode; Day = 'Sunday'; Time = $BackupTime },
   @{ Name = 'finance-backup-tokens'; Job = 'backup-tokens'; Mode = 'native'; Day = 'Sunday'; Time = $TokensTime },
+  # Daily, so a missed or failed run is retried the next day. It only uploads
+  # what is not offsite yet, so a run with nothing new does nothing. Native
+  # only: rclone and its login are on this PC (docs/OFFSITE.md).
+  @{ Name = 'finance-backup-offsite'; Job = 'backup-offsite'; Mode = 'native'; Day = 'Daily'; Time = $OffsiteTime },
   @{ Name = 'finance-alerts-check'; Job = 'alerts-check-stale'; Mode = $Mode; Day = 'Daily'; Time = $AlertsTime }
 )
+
+# Stage 2: the container's database backups live in its own volume, so the
+# container needs its own offsite task. The native one above stays: it copies
+# the token backups, which exist only on this PC.
+if ($Mode -eq 'container') {
+  $tasks += @{ Name = 'finance-backup-offsite-container'; Job = 'backup-offsite'; Mode = 'container'; Day = 'Daily'; Time = $OffsiteTime }
+}
 
 if (-not $Apply) { Write-Output 'Preview only: nothing is created. Add -Apply to create the tasks.' }
 foreach ($t in $tasks) {

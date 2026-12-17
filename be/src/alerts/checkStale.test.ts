@@ -26,6 +26,7 @@ const backupNames = (now: Date, dbAgo: number, tokensAgo: number) => ({
 })
 
 const okDb = (over: Partial<StaleCheckDb> = {}): StaleCheckDb => ({
+  readOffsiteNewest: async () => ({ db: null, tokens: null }),
   readSyncRun: async () => ({
     createdAt: new Date('2026-01-01T00:00:00Z'),
     lastSuccessAt: new Date(WEDNESDAY.getTime() - 2 * HOUR_MS),
@@ -42,6 +43,7 @@ function setup(o: {
   limits?: StaleCheckOptions['limits']
   listBackups?: StaleCheckOptions['listBackups']
   expectedKinds?: StaleCheckOptions['expectedKinds']
+  offsiteEnabled?: boolean
   env?: Record<string, string>
 }) {
   const now = o.now ?? WEDNESDAY
@@ -66,6 +68,7 @@ function setup(o: {
       db: o.db === null ? undefined : (o.db ?? okDb()),
       limits: o.limits ?? {},
       expectedKinds: o.expectedKinds,
+      offsiteEnabled: o.offsiteEnabled,
       alerter,
       log: (l) => logs.push(l),
     })
@@ -398,5 +401,124 @@ describe('expected backup kinds (the jobs container has no token files)', () => 
     const t = setup({ names: { db: [], tokens: [] } })
     expect((await t.run()).raised).toEqual(['backup_stale'])
     expect(t.sent[0]).toContain('database and tokens')
+  })
+})
+
+describe('offsite copies (offsite_copy_too_old)', () => {
+  const offsiteDb = (db: string | null, tokens: string | null) =>
+    okDb({ readOffsiteNewest: async () => ({ db, tokens }) })
+  const at = (msAgo: number) => stamp(WEDNESDAY, msAgo)
+
+  it('does nothing when offsite copies are not switched on', async () => {
+    const t = setup({ db: offsiteDb(null, null) })
+    await t.run()
+    expect(t.sent).toHaveLength(0)
+    expect(t.logs.join('\n')).not.toContain('offsite')
+  })
+
+  it('a missing record is stale, and P1 names both kinds', async () => {
+    const t = setup({ offsiteEnabled: true, db: offsiteDb(null, null) })
+    const result = await t.run()
+    expect(result.raised).toContain('offsite_copy_too_old')
+    expect(t.sent).toHaveLength(1)
+    expect(t.sent[0]).toContain('Offsite backup copy is out of date')
+    expect(t.sent[0]).toContain('database and tokens')
+    expect(t.logs.join('\n')).toContain(
+      'Check: newest offsite copy: database none, tokens none',
+    )
+  })
+
+  it('recent copies are fine', async () => {
+    const t = setup({
+      offsiteEnabled: true,
+      db: offsiteDb(at(2 * DAY_MS), at(3 * DAY_MS)),
+    })
+    const result = await t.run()
+    expect(result.raised).not.toContain('offsite_copy_too_old')
+    expect(t.logs.join('\n')).toContain(
+      'newest offsite copy: database 2 days, tokens 3 days',
+    )
+  })
+
+  it('exactly 14 days is fine; one second more is stale', async () => {
+    const fine = setup({
+      offsiteEnabled: true,
+      db: offsiteDb(at(14 * DAY_MS), at(DAY_MS)),
+    })
+    // The local backups must be fresh too, so only the offsite rule is tested.
+    expect((await fine.run()).raised).not.toContain('offsite_copy_too_old')
+    const stale = setup({
+      offsiteEnabled: true,
+      db: offsiteDb(at(14 * DAY_MS + 1000), at(DAY_MS)),
+    })
+    const result = await stale.run()
+    expect(result.raised).toContain('offsite_copy_too_old')
+    expect(stale.sent[0]).toContain('database')
+    expect(stale.sent[0]).not.toContain('database and tokens')
+  })
+
+  it('follows BACKUP_KINDS_EXPECTED: tokens are not checked when only db is expected', async () => {
+    const t = setup({
+      offsiteEnabled: true,
+      expectedKinds: { db: true, tokens: false },
+      db: offsiteDb(at(DAY_MS), null),
+    })
+    const result = await t.run()
+    expect(result.raised).not.toContain('offsite_copy_too_old')
+    expect(t.logs.join('\n')).toContain('database 1 days, tokens not checked')
+  })
+
+  it('a kind whose local backup is stale is left to backup_stale', async () => {
+    const t = setup({
+      offsiteEnabled: true,
+      names: backupNames(WEDNESDAY, 20 * DAY_MS, DAY_MS),
+      db: offsiteDb(null, at(DAY_MS)),
+    })
+    const result = await t.run()
+    expect(result.raised).toEqual(['backup_stale'])
+  })
+
+  it('an unreachable database is reported once, not as an offsite alert', async () => {
+    const t = setup({
+      offsiteEnabled: true,
+      db: okDb({
+        readOffsiteNewest: async () => {
+          throw Object.assign(new Error('connect ECONNREFUSED secret-host'), {
+            code: 'ECONNREFUSED',
+          })
+        },
+      }),
+    })
+    const result = await t.run()
+    expect(result.raised).toEqual(['database_unreachable'])
+    expect(t.logs.join('\n')).not.toContain('secret-host')
+  })
+
+  it('without a database it says so and raises nothing', async () => {
+    const t = setup({ offsiteEnabled: true, db: null })
+    const result = await t.run()
+    expect(result.skippedDatabase).toBe(true)
+    expect(result.raised).toEqual([])
+    expect(t.logs.join('\n')).toContain(
+      'offsite copies cannot be checked without a database',
+    )
+  })
+
+  it('an invalid recorded stamp counts as none', async () => {
+    const t = setup({
+      offsiteEnabled: true,
+      db: offsiteDb('20261345T000000Z', at(DAY_MS)),
+    })
+    const result = await t.run()
+    expect(result.raised).toContain('offsite_copy_too_old')
+  })
+
+  it('the message holds no stamps, names, or remote details', async () => {
+    const t = setup({ offsiteEnabled: true, db: offsiteDb(null, null) })
+    await t.run()
+    expect(t.sent[0]).not.toMatch(/\d{8}T\d{6}Z/)
+    expect(t.sent[0]).not.toMatch(
+      /rclone\.conf|pfd-backups|https?:\/\/(?!discord)/i,
+    )
   })
 })

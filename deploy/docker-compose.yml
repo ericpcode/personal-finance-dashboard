@@ -205,12 +205,21 @@ services:
       DISCORD_WEBHOOK_URL_P1: ${DISCORD_WEBHOOK_URL_P1:-}
       DISCORD_P1_MENTION: ${DISCORD_P1_MENTION:-}
       ALERT_SEND_SUMMARY: ${ALERT_SEND_SUMMARY:-}
+      # Offsite copies (docs/OFFSITE.md). Empty means off. Set OFFSITE_REMOTE
+      # only after the first successful manual upload, because it also
+      # switches on the offsite_copy_too_old alert. The rclone config (the
+      # login) is in the rclone_config volume, never in this file.
+      OFFSITE_REMOTE: ${OFFSITE_REMOTE:-}
+      OFFSITE_PATH: ${OFFSITE_PATH:-}
+      OFFSITE_RCLONE_CONFIG: /rclone/rclone.conf
       STORAGE_LIMIT_MB: ${STORAGE_LIMIT_MB:-}
       PLAID_ITEM_LIMIT: ${PLAID_ITEM_LIMIT:-}
       APP_TIMEZONE: ${APP_TIMEZONE:-America/New_York}
       TZ: ${APP_TIMEZONE:-America/New_York}
     volumes:
       - backups:/backups
+      # rclone rewrites its token here, so this one is writable.
+      - rclone_config:/rclone
     read_only: true
     tmpfs:
       - /tmp
@@ -228,6 +237,9 @@ networks:
 volumes:
   # Tailscale's login state, so a restart is the same device (not a new one).
   ts_state: {}
-  # Encrypted database backups. Offsite copies are a later change
-  # (docs/DEPLOYMENT.md, "Backups").
+  # Encrypted database backups (docs/DEPLOYMENT.md, "Backups"). The offsite
+  # copy job reads them from here (docs/OFFSITE.md).
   backups: {}
+  # rclone's config and login token for the offsite copies. Empty until you
+  # put a config in it by hand (docs/OFFSITE.md). Never bind-mounted.
+  rclone_config: {}

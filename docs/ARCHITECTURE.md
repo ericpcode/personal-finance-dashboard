@@ -194,6 +194,7 @@ React 19 + TypeScript + Vite in `fe/`. Setup, commands, and settings are in `fe/
 - **Tokens:** the token folder's JSON files as one encrypted JSON array; restored as `plaid-token-NNN.json`, never over existing files, never inside the repo.
 - **Restore check:** only against the local compose `test-db` (Docker must be local), into a temporary database that is always dropped. The file is authenticated before restore.
 - **Output:** file names (timestamps), sizes, table names, and counts. Never keys, URLs, tokens, token file names, dump contents, or the stderr of docker, pg_dump, or pg_restore.
+- **Offsite copies** (`backup:offsite`, `be/scripts/backup/offsite*.ts`, `rclone.ts`; setup in `docs/OFFSITE.md`): add-only upload of the encrypted files with rclone, provider chosen only by the rclone config (Drive, R2, B2). The wrapper allows three rclone subcommands (`lsjson`, `copyto`, `version`), so it cannot delete, move, or sync; it never prints rclone's output; the config file must be outside the repo. The newest confirmed copy per kind is recorded in `app_settings` (`offsite_newest_db`, `offsite_newest_tokens`) so `alerts:check-stale` can raise `offsite_copy_too_old` without the network. `restore:check --offsite` downloads and verifies the newest copy. It is not behind the active-runner guard (it only copies existing files).
 
 ## Repo structure
 ```

@@ -1,3 +1,4 @@
+import { isAbsolute, win32 } from 'node:path'
 import { z } from 'zod'
 import { isDiscordWebhookUrl } from '../alerts/discord.js'
 
@@ -99,6 +100,19 @@ const envSchema = z.object({
    */
   BACKUP_KINDS_EXPECTED: z.string().optional(),
   /**
+   * Offsite backup copies (backup:offsite, restore:check --offsite). Plain
+   * optional strings, validated by requireOffsiteConfig() when a script
+   * starts. OFFSITE_REMOTE is the name of a remote in the rclone config
+   * (any provider rclone supports); setting it also switches on the
+   * offsite_copy_too_old check, so set it only after the first successful
+   * upload. OFFSITE_RCLONE_CONFIG is the path of the rclone config file,
+   * which holds the login token: never in the repository, never printed.
+   */
+  OFFSITE_REMOTE: z.string().optional(),
+  OFFSITE_PATH: z.string().optional(),
+  OFFSITE_RCLONE_CONFIG: z.string().optional(),
+  OFFSITE_RCLONE_BIN: z.string().optional(),
+  /**
    * Discord webhook for sync:all failure alerts. Optional; checked only when
    * set. Holds a secret token, so it is never printed.
    */
@@ -154,6 +168,59 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     throw new Error(`Invalid environment variables: ${names.join(', ')}`)
   }
   return result.data
+}
+
+export const DEFAULT_OFFSITE_PATH = 'pfd-backups'
+
+export interface OffsiteConfig {
+  /** Remote name from the rclone config, without the colon. */
+  remote: string
+  /** Folder under the remote's root; holds db/ and tokens/. */
+  path: string
+  /** Absolute path of the rclone config file. */
+  configFile: string
+  /** The rclone program: a name on PATH or a full path. */
+  bin: string
+}
+
+/** True when OFFSITE_REMOTE is set (offsite copies are switched on). */
+export function isOffsiteEnabled(env: Pick<Env, 'OFFSITE_REMOTE'>): boolean {
+  return (env.OFFSITE_REMOTE?.trim() ?? '') !== ''
+}
+
+/**
+ * The offsite settings, checked. Messages name the variable only, never the
+ * value, because a path or a name here can be personal.
+ */
+export function requireOffsiteConfig(env: Env): OffsiteConfig {
+  const remote = env.OFFSITE_REMOTE?.trim()
+  if (!remote) throw new Error('OFFSITE_REMOTE is not set')
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(remote)) {
+    throw new Error(
+      'OFFSITE_REMOTE must be a remote name: letters, digits, _ or - only (no colon)',
+    )
+  }
+  const folder = env.OFFSITE_PATH?.trim() || DEFAULT_OFFSITE_PATH
+  const segments = folder.split('/')
+  if (
+    !segments.every(
+      (part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== '.' && part !== '..',
+    )
+  ) {
+    throw new Error(
+      'OFFSITE_PATH must be a relative folder: letters, digits, . _ - and / only, no empty or .. parts',
+    )
+  }
+  const configFile = env.OFFSITE_RCLONE_CONFIG?.trim()
+  if (!configFile) throw new Error('OFFSITE_RCLONE_CONFIG is not set')
+  if (!isAbsolute(configFile) && !win32.isAbsolute(configFile)) {
+    throw new Error('OFFSITE_RCLONE_CONFIG must be an absolute path')
+  }
+  const bin = env.OFFSITE_RCLONE_BIN?.trim() || 'rclone'
+  if (/[\s"']/.test(bin) && !isAbsolute(bin) && !win32.isAbsolute(bin)) {
+    throw new Error('OFFSITE_RCLONE_BIN must be a program name or a full path')
+  }
+  return { remote, path: folder, configFile, bin }
 }
 
 /** Return DATABASE_URL, or throw if it isn't set. */
