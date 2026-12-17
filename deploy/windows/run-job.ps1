@@ -18,6 +18,13 @@
   Output is plain text on stdout, one fixed line per step, no secrets. The
   exit code is the job's own; 3 means Docker never came up, 2 a bad argument.
 
+  A native program (node, npm, docker) may write warnings to stderr and still
+  succeed. Windows PowerShell 5.1 turns that into a terminating error when the
+  stream is redirected inside PowerShell, so this script never redirects a
+  native program's stderr itself and runs it with errors set to Continue: only
+  the program's exit code decides. Run it with the redirection done by cmd.exe
+  (register-tasks.ps1 does): `cmd /c powershell ... -File run-job.ps1 >> log 2>&1`.
+
 .EXAMPLE
   powershell -NoProfile -File deploy\windows\run-job.ps1 -Job sync-all
 #>
@@ -72,11 +79,16 @@ if ($needsDocker) {
   $announced = $false
   while ($true) {
     $up = $false
+    $previous = $ErrorActionPreference
     try {
-      & $DockerCommand info *> $null
+      # Continue, and no redirection here: stderr from docker is not an error.
+      $ErrorActionPreference = 'Continue'
+      $null = & $DockerCommand info
       $up = ($LASTEXITCODE -eq 0)
     } catch {
       $up = $false
+    } finally {
+      $ErrorActionPreference = $previous
     }
     if ($up) { break }
     if ((Get-Date) -ge $deadline) {
@@ -93,6 +105,10 @@ if ($needsDocker) {
 }
 
 Write-Log "start job=$Job mode=$Mode"
+# From here on, native programs run with errors set to Continue: a warning on
+# stderr must not stop the wrapper before it logs the end line and exits with
+# the job's own code.
+$ErrorActionPreference = 'Continue'
 if ($Mode -eq 'container') {
   $compose = Join-Path $RepoRoot 'deploy/docker-compose.yml'
   $envFile = Join-Path $RepoRoot 'deploy/.env'

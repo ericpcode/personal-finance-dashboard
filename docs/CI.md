@@ -53,7 +53,8 @@ The `Docker build` job pulls nothing from Docker Hub and never pulls the Tailsca
 - **`lf-check.sh`** fails on CRLF in the files that run in Linux (and if `.gitattributes` lacks the LF rules).
 - **`jobs-entrypoint.test.sh`** checks the jobs entrypoint's closed list of job names.
 - **`web-smoke.sh`** starts the built web image read-only with no capabilities and checks headers, caching, the single-page fallback, and that only safe methods work.
-- **`run-job.test.ps1`** runs under `pwsh` with a stand-in `docker` that fails a set number of times, to test the wait for Docker.
+- **`run-job.test.ps1`** runs under `pwsh` with a stand-in `docker` that fails a set number of times, to test the wait for Docker, and with native stand-ins that write to stderr and exit with a chosen code. On Windows it also runs under Windows PowerShell 5.1 and through the `cmd.exe /c ... >> log 2>&1` form (exit code and plain-text log).
+- **`register-tasks.test.ps1`** runs under `pwsh` in preview mode only (a test parameter replaces the Windows task list): the task command line, the old task names, `-Only`, and never replacing without `-Replace`.
 
 ## The Node base image build argument
 

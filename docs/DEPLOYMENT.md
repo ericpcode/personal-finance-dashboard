@@ -133,12 +133,18 @@ Tell the owner of the repository what you had to relax; the tracked compose file
 
 `deploy/windows/run-job.ps1` runs one job and, for jobs that need Docker, waits up to five minutes for Docker Desktop to be ready first (it polls `docker info`). If Docker never comes up it writes one clear line (`docker_not_ready`) and exits 3, and the job is not run. Output goes to stdout with UTC timestamps.
 
-`deploy/windows/register-tasks.ps1` **previews by default**. It creates only tasks that do not exist yet and never overwrites an existing `finance-*` task unless you add `-Replace`.
+`deploy/windows/register-tasks.ps1` **previews by default**. It creates only tasks that do not exist yet and never overwrites an existing task unless you add `-Replace`.
 
 ```powershell
 powershell -NoProfile -File deploy\windows\register-tasks.ps1          # preview
 powershell -NoProfile -File deploy\windows\register-tasks.ps1 -Apply    # create missing tasks
 ```
+
+- **How a task runs:** `cmd.exe /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File run-job.ps1 ... >> <log> 2>&1`. `cmd` does the redirection, so the log is plain text and a native program's warning on stderr (for example node's SSL warning) cannot stop the wrapper. The exit code of the job is the task's last result. The log is `%USERPROFILE%\finance-backups\<job>.log`.
+- **Older tasks count as existing.** If this PC already has `pfd-daily-sync`, `pfd-weekly-db-backup` or `pfd-weekly-tokens-backup`, the script treats them as `finance-sync-all`, `finance-backup-db` and `finance-backup-tokens`, skips them, and says so in the preview, so no job runs twice. With `-Replace`, such a task is re-registered under its old name.
+- **`-Only <task name>[,<task name>]`** registers just those tasks (new or old names), for example `-Only finance-backup-offsite`. An unknown name stops with the list of valid ones.
+- **A log written as UTF-16 by an older task:** delete that log file once (for example `%USERPROFILE%\finance-backups\backup-offsite.log`). New lines are plain text, and appending them to a UTF-16 file leaves a file that looks garbled.
+- **rclone on Windows:** a `winget` install is a shortcut that the job cannot find. Set `OFFSITE_RCLONE_BIN` to the real `rclone.exe` in `be/.env` (`docs/OFFSITE.md`).
 
 In Stage 1 the tasks run natively (`-Mode native`), the same commands as before; only `backup-db` waits for Docker (it runs `pg_dump` in a container). Stage 2 uses `-Mode container`.
 
