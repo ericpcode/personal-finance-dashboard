@@ -1,0 +1,15 @@
+# Alternative to the systemd timers: cron, for the same schedule.
+# Edit with "crontab -e" as a user in the docker group. Replace /opt/pfd/deploy
+# with the folder holding docker-compose.yml and .env.
+#
+# Times are America/New_York, but cron uses the server's own time zone unless
+# its implementation supports CRON_TZ (cronie and Debian's cron do; busybox
+# cron does not). If yours does not, set the server to that time zone or convert
+# the hours. The systemd timers need none of this: they name the zone.
+CRON_TZ=America/New_York
+PFD=/opt/pfd/deploy
+
+0 6 * * *  cd $PFD && docker compose --profile jobs run --rm jobs sync-all
+0 3 * * 0  cd $PFD && docker compose --profile jobs run --rm jobs backup-db
+0 19 * * * cd $PFD && docker compose --profile jobs run --rm jobs alerts-check-stale
+# No backup-tokens line: the Plaid token files exist only on the owner's PC.

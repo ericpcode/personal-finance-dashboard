@@ -1,0 +1,14 @@
+# Keep every environment file and secret out of the build context: a
+# .env.production here could otherwise be baked into the bundle.
+.env
+.env.*
+*.pem
+*.key
+*.log
+node_modules
+dist
+coverage
+.git
+Dockerfile
+.dockerignore
+README.md

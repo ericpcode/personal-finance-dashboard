@@ -24,6 +24,7 @@ jobs:
     outputs:
       fe: ${{ steps.filter.outputs.fe }}
       be: ${{ steps.filter.outputs.be }}
+      deploy: ${{ steps.filter.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +41,7 @@ jobs:
             echo "Push to main: running every job."
             echo "fe=true" >> "$GITHUB_OUTPUT"
             echo "be=true" >> "$GITHUB_OUTPUT"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -51,6 +53,7 @@ jobs:
 
           fe=false
           be=false
+          deploy=false
           while IFS= read -r file; do
             case "$file" in
               # Shared config: affects both projects. Checked first, so
@@ -59,6 +62,7 @@ jobs:
                 fe=true
                 be=true
                 ;;
+              deploy/*) deploy=true ;;
               fe/*) fe=true ;;
               be/*) be=true ;;
             esac
@@ -66,6 +70,7 @@ jobs:
 
           echo "fe=$fe" | tee -a "$GITHUB_OUTPUT"
           echo "be=$be" | tee -a "$GITHUB_OUTPUT"
+          echo "deploy=$deploy" | tee -a "$GITHUB_OUTPUT"
 
   fe:
     name: Frontend
@@ -148,27 +153,69 @@ jobs:
   docker:
     name: Docker build
     needs: changes
-    if: needs.changes.outputs.be == 'true'
+    if: >-
+      needs.changes.outputs.be == 'true' ||
+      needs.changes.outputs.fe == 'true' ||
+      needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # Pure shell, no Docker and no network: a few seconds.
+      # Pure shell and Node, no Docker image and no network: a few seconds.
       - name: Test the build retry script
         run: bash .github/scripts/docker-build-retry.test.sh
       - name: Test the Dockerfile check
         run: bash .github/scripts/dockerfile-check.test.sh
-      - name: Check the Dockerfile base image argument
-        run: bash .github/scripts/dockerfile-check.sh
-      # CI pulls the same official Node image from Amazon's public registry
-      # instead of Docker Hub, which rate-limits shared runner IPs. The
-      # script retries registry and network errors. See docs/CI.md.
-      - name: Build be/Dockerfile (no push)
+      - name: Check the Dockerfile base image arguments
+        run: |
+          bash .github/scripts/dockerfile-check.sh be/Dockerfile
+          bash .github/scripts/dockerfile-check.sh fe/Dockerfile
+      - name: Test and run the line ending check
+        run: |
+          bash .github/scripts/lf-check.test.sh
+          bash .github/scripts/lf-check.sh
+      - name: Test the jobs entrypoint
+        run: bash .github/scripts/jobs-entrypoint.test.sh
+      # Renders deploy/docker-compose.yml for every profile with the example
+      # env file and checks the deployment's promises (nothing public, no
+      # Funnel, everything locked down). Renders only: no image is pulled.
+      - name: Test and run the compose check
+        run: |
+          node --test .github/scripts/compose-check.test.mjs
+          node .github/scripts/compose-check.mjs
+      # PowerShell 7 is on the runner. The tests use stand-in docker and npm.
+      - name: Test the Windows job wrapper
+        shell: pwsh
+        run: ./deploy/windows/run-job.test.ps1
+      # Every image is built from Amazon's public registry (Node, nginx) and
+      # Debian's own repositories (apt), never Docker Hub, which rate-limits
+      # shared runner IPs. The Tailscale image is not pulled in CI at all.
+      # The script retries registry and network errors. See docs/CI.md.
+      - name: Build the api image (be/Dockerfile, no push)
         run: >-
           bash .github/scripts/docker-build-retry.sh
           --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:26-slim
-          --file be/Dockerfile --tag pfd-be:ci be
+          --target api --file be/Dockerfile --tag pfd-be:ci be
+      - name: Build the jobs image (be/Dockerfile, no push)
+        run: >-
+          bash .github/scripts/docker-build-retry.sh
+          --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:26-slim
+          --build-arg PG_MAJOR=18
+          --target jobs --file be/Dockerfile --tag pfd-jobs:ci be
+      - name: Build the web image (fe/Dockerfile, no push)
+        run: >-
+          bash .github/scripts/docker-build-retry.sh
+          --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:26-slim
+          --build-arg NGINX_IMAGE=public.ecr.aws/nginx/nginx-unprivileged:stable-alpine
+          --file fe/Dockerfile --tag pfd-web:ci fe
+      - name: Check the images
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint pg_dump pfd-jobs:ci --version
+          docker run --rm pfd-jobs:ci backup-tokens && exit 1 || test $? -eq 2
+          docker run --rm pfd-web:ci nginx -t
+          bash .github/scripts/web-smoke.sh pfd-web:ci
 
   # The single required check for branch protection. Skipped jobs count as
   # success; a failed or cancelled job fails this one.

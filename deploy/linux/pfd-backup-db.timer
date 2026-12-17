@@ -1,0 +1,13 @@
+# Starts the backup-db job. Time zone is explicit: it does not depend on the server's.
+# Install: docs/DEPLOYMENT.md, "On a Linux host".
+[Unit]
+Description=Back up the database every Sunday
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00 America/New_York
+# If the machine was off at that time, run once when it is next up.
+Persistent=true
+Unit=pfd-job@backup-db.service
+
+[Install]
+WantedBy=timers.target

@@ -292,6 +292,8 @@ The task runs only while you're logged on, which is enough for a personal machin
 
 ### Active runner (which place runs the jobs)
 
+The container and Windows-task setup for the jobs, including the cutover checklist that uses this setting, is in `docs/DEPLOYMENT.md`.
+
 Two places can trigger the same scheduled jobs: your Windows Task Scheduler tasks, which run the npm scripts directly, and later a containerized `jobs` service. A setting in the database says which one is allowed to run them, so a job never runs twice. It covers `sync:all`, `alerts:check-stale`, and `backup:db`. **`backup:tokens` is not covered:** it backs up the Plaid token files, which exist only on your PC, so it always runs there whatever the setting says and the container never runs it (see "Where Plaid tokens live" below). Scripts you run by hand and the API server are not guarded.
 
 - **The setting** is the `app_settings` row `jobs_active_runner`, with the value `local` or `container` (a check constraint allows nothing else). **No row means `local`**, so the setup you have today keeps working unchanged.

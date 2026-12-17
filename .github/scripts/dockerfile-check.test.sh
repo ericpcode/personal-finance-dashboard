@@ -45,8 +45,8 @@ GOOD_WORKFLOW='      - run: >-
           --tag x .'
 
 expect 'a correct pair passes' pass "$GOOD_DOCKERFILE" "$GOOD_WORKFLOW"
-expect 'the same image on any registry path passes' pass "$GOOD_DOCKERFILE" \
-  '--build-arg NODE_IMAGE=registry.example.com/mirror/node:26-slim'
+expect 'the same image on another ECR path passes' pass "$GOOD_DOCKERFILE" \
+  '--build-arg NODE_IMAGE=public.ecr.aws/mirror/node:26-slim'
 expect 'comments and RUN text mentioning FROM node are ignored' pass \
   "$GOOD_DOCKERFILE" "$GOOD_WORKFLOW"
 
@@ -71,13 +71,26 @@ expect 'an empty Dockerfile' fail '' "$GOOD_WORKFLOW" 'first instruction'
 
 # Workflow rules
 expect 'workflow has no build arg' fail "$GOOD_DOCKERFILE" \
-  '      - run: docker build .' 'exactly once'
+  '      - run: docker build .' 'at least once'
 expect 'the build arg is only in a comment' fail "$GOOD_DOCKERFILE" \
   '      # --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:26-slim' \
-  'exactly once'
-expect 'two build args' fail "$GOOD_DOCKERFILE" \
+  'at least once'
+expect 'several builds that all match' pass "$GOOD_DOCKERFILE" \
   "$GOOD_WORKFLOW
---build-arg NODE_IMAGE=node:26-slim" 'exactly once'
+--build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:26-slim"
+expect 'one of several values drifted' fail "$GOOD_DOCKERFILE" \
+  "$GOOD_WORKFLOW
+--build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:27-slim" 'same image and tag'
+expect 'a value from Docker Hub' fail "$GOOD_DOCKERFILE" \
+  '--build-arg NODE_IMAGE=node:26-slim' 'public.ecr.aws'
+expect 'a value from another registry' fail "$GOOD_DOCKERFILE" \
+  '--build-arg NODE_IMAGE=registry.example.com/mirror/node:26-slim' 'public.ecr.aws'
+expect 'the workflow mentions tailscale' fail "$GOOD_DOCKERFILE" \
+  "$GOOD_WORKFLOW
+      - run: docker pull ghcr.io/tailscale/tailscale:stable" 'tailscale'
+expect 'tailscale only in a comment' pass "$GOOD_DOCKERFILE" \
+  "$GOOD_WORKFLOW
+      # the tailscale image is not pulled here"
 expect 'the tag drifted' fail "$GOOD_DOCKERFILE" \
   '--build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:27-slim' \
   'same image and tag'
@@ -86,6 +99,31 @@ expect 'the image name drifted' fail "$GOOD_DOCKERFILE" \
   'same image and tag'
 expect 'the default changed but CI did not' fail 'ARG NODE_IMAGE=node:27-slim
 FROM ${NODE_IMAGE} AS build' "$GOOD_WORKFLOW" 'same image and tag'
+
+# A second base image argument (the web image)
+WEB_DOCKERFILE='ARG NODE_IMAGE=node:26-slim
+ARG NGINX_IMAGE=public.ecr.aws/nginx/nginx-unprivileged:stable-alpine
+
+FROM ${NODE_IMAGE} AS build
+FROM ${NGINX_IMAGE} AS web'
+WEB_WORKFLOW="$GOOD_WORKFLOW
+          --build-arg NGINX_IMAGE=public.ecr.aws/nginx/nginx-unprivileged:stable-alpine"
+expect 'both arguments, both passed' pass "$WEB_DOCKERFILE" "$WEB_WORKFLOW"
+expect 'the second argument is not passed' fail "$WEB_DOCKERFILE" "$GOOD_WORKFLOW" \
+  'NGINX_IMAGE=<image> at least once'
+expect 'the second argument drifted' fail "$WEB_DOCKERFILE" \
+  "$GOOD_WORKFLOW
+--build-arg NGINX_IMAGE=public.ecr.aws/nginx/nginx-unprivileged:mainline" 'same image and tag'
+expect 'the second argument from Docker Hub' fail "$WEB_DOCKERFILE" \
+  "$GOOD_WORKFLOW
+--build-arg NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine" 'public.ecr.aws'
+expect 'a FROM using an undeclared argument' fail 'ARG NODE_IMAGE=node:26-slim
+FROM ${NODE_IMAGE} AS build
+FROM ${NGINX_IMAGE} AS web' "$GOOD_WORKFLOW" 'every FROM must use'
+expect 'a FROM naming the second image directly' fail "ARG NODE_IMAGE=node:26-slim
+ARG NGINX_IMAGE=public.ecr.aws/nginx/nginx-unprivileged:stable-alpine
+FROM \${NODE_IMAGE} AS build
+FROM public.ecr.aws/nginx/nginx-unprivileged:stable-alpine AS web" "$WEB_WORKFLOW" 'every FROM must use'
 
 # Every problem is reported, one error line each.
 printf '%s\n' 'FROM node:26-slim' >"$WORK/Dockerfile"
@@ -97,12 +135,14 @@ if [ "$(grep -c '^::error::' <<<"$out")" -ne 3 ]; then
 fi
 
 # The real files, as CI will see them.
-out="$(bash "$SCRIPT" 2>&1)"
-code=$?
-checks=$((checks + 1))
-if [ "$code" -ne 0 ]; then
-  failures=$((failures + 1)); echo "FAIL: the real Dockerfile and ci.yml: $out"
-fi
+for real in be/Dockerfile fe/Dockerfile; do
+  out="$(bash "$SCRIPT" "$HERE/../../$real" 2>&1)"
+  code=$?
+  checks=$((checks + 1))
+  if [ "$code" -ne 0 ]; then
+    failures=$((failures + 1)); echo "FAIL: the real $real and ci.yml: $out"
+  fi
+done
 
 echo "$((checks - failures)) of $checks checks passed."
 [ "$failures" -eq 0 ]

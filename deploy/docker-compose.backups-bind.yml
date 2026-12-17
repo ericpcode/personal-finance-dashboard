@@ -1,0 +1,12 @@
+# Optional: keep the backup files in a folder you can open on the host (for
+# example on Windows) instead of the named volume. Off unless you add it:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.backups-bind.yml ...
+#
+# BACKUPS_HOST_DIR is a folder on the host, set in .env. The jobs container
+# writes as user "node" (uid 1000): on Linux, make that folder writable for
+# uid 1000 first. Needs Docker Compose 2.24 or newer (the !override tag).
+services:
+  jobs:
+    volumes: !override
+      - ${BACKUPS_HOST_DIR:?set BACKUPS_HOST_DIR to a folder on this machine}:/backups

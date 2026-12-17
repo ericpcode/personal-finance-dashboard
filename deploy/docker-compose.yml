@@ -1,0 +1,233 @@
+# The whole app on any always-on machine with Docker. See docs/DEPLOYMENT.md.
+#
+#   docker compose --env-file .env --profile tailnet up -d     (or set COMPOSE_PROFILES in .env)
+#
+# Profiles:
+#   tailnet  tailscale + web (+ api, which has no profile): the app on your
+#            tailnet only. Nothing publishes a port to the host.
+#   local    web-local (+ api): the app on 127.0.0.1 only, for testing on this
+#            machine without Tailscale.
+#   jobs     the scheduled jobs. Never started by "up"; a scheduler runs
+#            "docker compose run --rm jobs <job>" (docs/DEPLOYMENT.md).
+#
+# Every service drops all capabilities and cannot gain privileges. Nothing
+# mounts the Docker socket and nothing is privileged. All services but
+# tailscale (see its comment) run as a non-root user on a read-only root
+# filesystem. Secrets come from the host's .env only; each service is given
+# just the variables it uses.
+
+name: pfd
+
+x-hardened: &hardened
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  # Container logs rotate, so they can't fill a small disk.
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+  pids_limit: 200
+
+x-web: &web
+  <<: *hardened
+  image: ${PFD_WEB_IMAGE:-pfd-web:local}
+  build:
+    context: ../fe
+    dockerfile: Dockerfile
+    args:
+      NODE_IMAGE: ${NODE_IMAGE:-node:26-slim}
+      NGINX_IMAGE: ${NGINX_IMAGE:-public.ecr.aws/nginx/nginx-unprivileged:stable-alpine}
+  read_only: true
+  # nginx writes only here (pid file and temp files).
+  tmpfs:
+    - /tmp
+  mem_limit: 64m
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+  depends_on:
+    api:
+      condition: service_healthy
+
+services:
+  # The sidecar that puts this stack on your tailnet as its own device. It is
+  # the one service that is not read-only and not non-root: Tailscale's docs
+  # do not say either is supported for the container, so both are left at the
+  # image's defaults. Capabilities are still all dropped (userspace mode needs
+  # none), it can't gain privileges, and it has no /dev/net/tun and no ports.
+  # To try tightening it, see docs/DEPLOYMENT.md ("If the sidecar won't start").
+  tailscale:
+    <<: *hardened
+    profiles: [tailnet]
+    image: ${TAILSCALE_IMAGE:-ghcr.io/tailscale/tailscale:v1.106.6}
+    # read_only: true
+    # tmpfs:
+    #   - /tmp
+    #   - /run
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-pfd}
+      TS_USERSPACE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      # Log in with the key only the first time; later starts reuse the state.
+      TS_AUTH_ONCE: "true"
+      # Serves HTTPS on this device's tailnet name and proxies to web.
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+      TS_EXTRA_ARGS: ${TS_EXTRA_ARGS:-}
+    volumes:
+      - ts_state:/var/lib/tailscale
+      # A folder, not the one file, so Tailscale sees changes to it.
+      - ./tailscale:/config:ro
+    networks:
+      - internal
+      - egress
+    mem_limit: 128m
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1:9002/healthz",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      web:
+        condition: service_healthy
+
+  # The built frontend, and /api proxied to the api service (one origin, no
+  # CORS). On the tailnet profile it is reachable only from the sidecar.
+  web:
+    <<: *web
+    profiles: [tailnet]
+    networks:
+      - internal
+
+  # The same web image on 127.0.0.1 only, for testing without Tailscale.
+  # Publishing a port needs a network with a route out, so this one also
+  # joins egress.
+  web-local:
+    <<: *web
+    profiles: [local]
+    ports:
+      - 127.0.0.1:${LOCAL_PORT:-8080}:8080
+    networks:
+      - internal
+      - egress
+
+  # The read-only API. It sees only what it needs: the database URL, the
+  # access token, and the time zone. It listens on the internal network only.
+  api:
+    <<: *hardened
+    image: ${PFD_API_IMAGE:-pfd-api:local}
+    build:
+      context: ../be
+      dockerfile: Dockerfile
+      target: api
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:26-slim}
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/.env}
+      API_TOKEN: ${API_TOKEN:?set API_TOKEN in deploy/.env}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/New_York}
+      TZ: ${APP_TIMEZONE:-America/New_York}
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks:
+      - internal
+      - egress
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # One scheduled job per run (sync-all, backup-db, alerts-check-stale,
+  # jobs-runner). It never starts with "up". Stage 1 of the deployment keeps
+  # the jobs on the PC as Windows tasks, so none of the variables below are
+  # needed until Stage 2: an unset one is empty here, and the job itself says
+  # which setting is missing. backup-tokens is not offered: the token files
+  # exist only on the owner's PC.
+  jobs:
+    <<: *hardened
+    profiles: [jobs]
+    image: ${PFD_JOBS_IMAGE:-pfd-jobs:local}
+    build:
+      context: ../be
+      dockerfile: Dockerfile
+      target: jobs
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:26-slim}
+        PG_MAJOR: ${PG_MAJOR:-18}
+    environment:
+      JOBS_RUNNER_ID: ${JOBS_RUNNER_ID:-container}
+      # This machine has no Docker to run pg_dump in, and the image has it.
+      PG_DUMP_MODE: local
+      BACKUP_DIR: /backups
+      # The container has no Plaid token files, so only database backups are
+      # expected (docs/ALERTS.md).
+      BACKUP_KINDS_EXPECTED: ${BACKUP_KINDS_EXPECTED:-db}
+      DATABASE_URL: ${DATABASE_URL:-}
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      PLAID_CLIENT_ID: ${PLAID_CLIENT_ID:-}
+      PLAID_SECRET: ${PLAID_SECRET:-}
+      PLAID_ENV: ${PLAID_ENV:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      DISCORD_WEBHOOK_URL_P1: ${DISCORD_WEBHOOK_URL_P1:-}
+      DISCORD_P1_MENTION: ${DISCORD_P1_MENTION:-}
+      ALERT_SEND_SUMMARY: ${ALERT_SEND_SUMMARY:-}
+      STORAGE_LIMIT_MB: ${STORAGE_LIMIT_MB:-}
+      PLAID_ITEM_LIMIT: ${PLAID_ITEM_LIMIT:-}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/New_York}
+      TZ: ${APP_TIMEZONE:-America/New_York}
+    volumes:
+      - backups:/backups
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks:
+      - egress
+    mem_limit: 384m
+    restart: "no"
+
+networks:
+  # No route out: web is only reachable from the sidecar and talks only to api.
+  internal:
+    internal: true
+  egress: {}
+
+volumes:
+  # Tailscale's login state, so a restart is the same device (not a new one).
+  ts_state: {}
+  # Encrypted database backups. Offsite copies are a later change
+  # (docs/DEPLOYMENT.md, "Backups").
+  backups: {}

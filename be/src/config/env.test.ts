@@ -14,6 +14,38 @@ describe('loadEnv', () => {
     expect(env.DATABASE_URL).toBeUndefined()
   })
 
+  it('treats an empty variable as unset', () => {
+    const env = loadEnv({
+      DISCORD_WEBHOOK_URL: '',
+      TOKEN_ENCRYPTION_KEY: '',
+      BACKUP_ENCRYPTION_KEY: '',
+      PLAID_CLIENT_ID: '',
+      PLAID_SECRET: '',
+      PLAID_ENV: '',
+      DATABASE_URL: '',
+      API_TOKEN: '',
+      PORT: '',
+      APP_TIMEZONE: '',
+      STORAGE_LIMIT_MB: '',
+    })
+    expect(env.DISCORD_WEBHOOK_URL).toBeUndefined()
+    expect(env.TOKEN_ENCRYPTION_KEY).toBeUndefined()
+    expect(env.PLAID_ENV).toBeUndefined()
+    expect(env.DATABASE_URL).toBeUndefined()
+    expect(env.API_TOKEN).toBeUndefined()
+    expect(env.STORAGE_LIMIT_MB).toBeUndefined()
+    // Defaults still apply to an empty value.
+    expect(env.PORT).toBe(3000)
+    expect(env.APP_TIMEZONE).toBe('America/New_York')
+  })
+
+  it('still rejects a bad non-empty value, by name only', () => {
+    expect(() => loadEnv({ DISCORD_WEBHOOK_URL: 'nope' })).toThrow(
+      /DISCORD_WEBHOOK_URL/,
+    )
+    expect(() => loadEnv({ PLAID_ENV: ' ' })).toThrow(/PLAID_ENV/)
+  })
+
   it('coerces PORT to a number', () => {
     expect(loadEnv({ PORT: '8080' }).PORT).toBe(8080)
   })

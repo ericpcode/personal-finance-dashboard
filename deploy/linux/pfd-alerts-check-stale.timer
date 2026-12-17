@@ -1,0 +1,13 @@
+# Starts the alerts-check-stale job. Time zone is explicit: it does not depend on the server's.
+# Install: docs/DEPLOYMENT.md, "On a Linux host".
+[Unit]
+Description=Check for stale data every evening
+
+[Timer]
+OnCalendar=*-*-* 19:00:00 America/New_York
+# If the machine was off at that time, run once when it is next up.
+Persistent=true
+Unit=pfd-job@alerts-check-stale.service
+
+[Install]
+WantedBy=timers.target

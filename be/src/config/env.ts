@@ -137,7 +137,13 @@ export type Env = z.infer<typeof envSchema>
  * only; values are never included, so secrets can't leak into logs.
  */
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const result = envSchema.safeParse(source)
+  // An empty variable counts as unset. Docker Compose and .env.example files
+  // pass "NAME=" for settings that are not used, and the schema would
+  // otherwise reject an empty string for the ones that are validated.
+  const present = Object.fromEntries(
+    Object.entries(source).filter(([, value]) => value !== ''),
+  )
+  const result = envSchema.safeParse(present)
   if (!result.success) {
     // Only custom messages (written in this file) are shown, since they never
     // include the value. Other issues are reported by name alone.
