@@ -26,7 +26,7 @@ jobs:
       be: ${{ steps.filter.outputs.be }}
       deploy: ${{ steps.filter.outputs.deploy }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The PR merge commit and its first parent (the base branch tip).
           fetch-depth: 2
@@ -81,7 +81,7 @@ jobs:
       run:
         working-directory: fe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -120,7 +120,7 @@ jobs:
       run:
         working-directory: be
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -159,7 +159,7 @@ jobs:
       needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # Pure shell and Node, no Docker image and no network: a few seconds.
