@@ -47,15 +47,16 @@ function Check([string]$name, [bool]$ok, [string]$detail = '') {
 }
 
 # Runs the wrapper in a child shell. Returns @{ Code; Out; Docker; Npm; Infos }.
-function Run([string[]]$Arguments, [int]$Fails = 0, [string]$ExitCode = '') {
+function Run([string[]]$Arguments, [int]$Fails = 0, [string]$ExitCode = '', [string]$ShellExe = $shell,
+  [string]$Docker = (Join-Path $work 'docker.ps1'), [string]$Npm = (Join-Path $work 'npm.ps1')) {
   $dir = Join-Path $work ([guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $dir | Out-Null
   $env:STUB_DIR = $dir; $env:STUB_FAILS = "$Fails"; $env:STUB_EXIT = $ExitCode
   $all = @('-NoProfile', '-File', $script) + $Arguments + @(
-    '-DockerCommand', (Join-Path $work 'docker.ps1'), '-NpmCommand', (Join-Path $work 'npm.ps1'),
+    '-DockerCommand', $Docker, '-NpmCommand', $Npm,
     '-RepoRoot', $repo, '-PollSeconds', '1')
   $ErrorActionPreference = 'Continue'
-  $out = & $shell @all 2>&1 | Out-String
+  $out = & $ShellExe @all 2>&1 | Out-String
   $code = $LASTEXITCODE
   $ErrorActionPreference = 'Stop'
   $read = { param($f) $p = Join-Path $dir $f; if (Test-Path $p) { @(Get-Content $p) } else { @() } }
@@ -137,6 +138,97 @@ $ErrorActionPreference = 'Continue'
 $ErrorActionPreference = 'Stop'
 $expected = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'be'
 Check 'default repo root is found' ((Get-Content (Join-Path $dir 'npm.log')) -join '' -like "*--prefix $expected run*") ((Get-Content (Join-Path $dir 'npm.log')) -join '')
+
+# 11. Native programs that write to stderr and still succeed (node's SSL
+# warning). The stubs above are PowerShell scripts, which cannot do this: these
+# are real native programs (a .cmd on Windows, a shell script elsewhere).
+$onWindows = ($env:OS -eq 'Windows_NT')
+if ($onWindows) {
+  $nativeNpm = Join-Path $work 'npm-stderr.cmd'
+  $nativeDocker = Join-Path $work 'docker-stderr.cmd'
+  @'
+@echo off
+echo %* >> "%STUB_DIR%\npm.log"
+echo (node) Warning: SSL mode is deprecated 1>&2
+if defined STUB_EXIT exit /b %STUB_EXIT%
+exit /b 0
+'@ | Set-Content -Encoding Ascii $nativeNpm
+  @'
+@echo off
+echo docker note on stderr 1>&2
+if "%1"=="info" exit /b 0
+echo %* >> "%STUB_DIR%\docker.log"
+if defined STUB_EXIT exit /b %STUB_EXIT%
+exit /b 0
+'@ | Set-Content -Encoding Ascii $nativeDocker
+} else {
+  $nativeNpm = Join-Path $work 'npm-stderr.sh'
+  $nativeDocker = Join-Path $work 'docker-stderr.sh'
+  @'
+#!/bin/sh
+echo "$*" >> "$STUB_DIR/npm.log"
+echo "(node) Warning: SSL mode is deprecated" >&2
+exit "${STUB_EXIT:-0}"
+'@ | Set-Content $nativeNpm
+  @'
+#!/bin/sh
+echo "docker note on stderr" >&2
+if [ "$1" = info ]; then exit 0; fi
+echo "$*" >> "$STUB_DIR/docker.log"
+exit "${STUB_EXIT:-0}"
+'@ | Set-Content $nativeDocker
+  & chmod +x $nativeNpm $nativeDocker
+}
+
+# Windows PowerShell 5.1 is where the bug was: run these cases under it too.
+$shells = @($shell)
+if ($onWindows -and (Get-Command powershell.exe -ErrorAction SilentlyContinue) -and $shell -ne 'powershell') { $shells += 'powershell.exe' }
+foreach ($sh in $shells) {
+  $r = Run @('-Job', 'sync-all') -ShellExe $sh -Npm $nativeNpm
+  Check "[$sh] native stderr from npm does not stop the wrapper" (($r.Code -eq 0) -and ($r.Out -match 'end job=sync-all exit=0')) "code=$($r.Code) $($r.Out)"
+  $r = Run @('-Job', 'sync-all') -ShellExe $sh -Npm $nativeNpm -ExitCode '5'
+  Check "[$sh] a failing job with stderr keeps its exit code" (($r.Code -eq 5) -and ($r.Out -match 'end job=sync-all exit=5')) "code=$($r.Code) $($r.Out)"
+  $r = Run @('-Job', 'backup-db') -ShellExe $sh -Docker $nativeDocker -Npm $nativeNpm
+  Check "[$sh] docker info writing to stderr still counts as up" (($r.Code -eq 0) -and ($r.Out -notmatch 'waiting_for_docker') -and (($r.Npm -join '') -match 'run backup:db\s*$')) "code=$($r.Code) $($r.Out)"
+  $r = Run @('-Job', 'sync-all', '-Mode', 'container') -ShellExe $sh -Docker $nativeDocker -ExitCode '4'
+  Check "[$sh] container job with stderr keeps its exit code" (($r.Code -eq 4) -and ($r.Out -match 'end job=sync-all exit=4')) "code=$($r.Code) $($r.Out)"
+}
+
+# 12. The way Task Scheduler runs it: cmd.exe does the redirection (Windows only).
+if ($onWindows) {
+  function RunViaCmd([string]$ExitCode, [string]$Npm) {
+    $dir = Join-Path $work ([guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $env:STUB_DIR = $dir; $env:STUB_FAILS = '0'; $env:STUB_EXIT = $ExitCode
+    $log = Join-Path $dir 'task.log'
+    # The same form register-tasks.ps1 registers.
+    $line = "/c powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`" -Job sync-all -Mode native -RepoRoot `"$repo`" -NpmCommand `"$Npm`" -DockerCommand `"$nativeDocker`" >> `"$log`" 2>&1"
+    $p = Start-Process -FilePath 'cmd.exe' -ArgumentList $line -Wait -PassThru -WindowStyle Hidden
+    $bytes = if (Test-Path $log) { [System.IO.File]::ReadAllBytes($log) } else { [byte[]]@() }
+    @{ Code = $p.ExitCode; Bytes = $bytes; Text = [System.Text.Encoding]::ASCII.GetString($bytes) }
+  }
+  $r = RunViaCmd '' $nativeNpm
+  Check 'cmd form: exit 0 when the job succeeds with stderr' ($r.Code -eq 0) "code=$($r.Code) $($r.Text)"
+  Check 'cmd form: the log is plain text, not UTF-16' (($r.Bytes.Length -gt 0) -and ($r.Bytes -notcontains 0) -and -not (($r.Bytes[0] -eq 255) -and ($r.Bytes[1] -eq 254))) ''
+  Check 'cmd form: the log has the wrapper lines and the program stderr' (($r.Text -match 'run-job: start job=sync-all') -and ($r.Text -match 'end job=sync-all exit=0') -and ($r.Text -match 'SSL mode is deprecated')) $r.Text
+  $r = RunViaCmd '5' $nativeNpm
+  Check 'cmd form: a job that exits 5 gives cmd exit code 5 (LastTaskResult)' ($r.Code -eq 5) "code=$($r.Code)"
+  Check 'cmd form: the failing job is logged with exit=5' ($r.Text -match 'end job=sync-all exit=5') $r.Text
+
+  # The form the first version of register-tasks.ps1 registered: PowerShell
+  # redirects with *>>. Under 5.1 the old wrapper died on the first stderr line.
+  # The wrapper must survive even that, and finish with the job's exit code.
+  $dir = Join-Path $work ([guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $dir | Out-Null
+  $env:STUB_DIR = $dir; $env:STUB_FAILS = '0'; $env:STUB_EXIT = ''
+  $oldLog = Join-Path $dir 'old.log'
+  $cmd = "& '$script' -Job sync-all -Mode native -RepoRoot '$repo' -NpmCommand '$nativeNpm' -DockerCommand '$nativeDocker' *>> '$oldLog'; exit `$LASTEXITCODE"
+  $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "`"$cmd`"") -Wait -PassThru -WindowStyle Hidden
+  $oldText = if (Test-Path $oldLog) { ((Get-Content $oldLog -Raw) -replace "`0", '') } else { '' }
+  Check 'old *>> form: the wrapper survives native stderr and ends with exit 0' (($p.ExitCode -eq 0) -and ($oldText -match 'end job=sync-all exit=0')) "code=$($p.ExitCode) $oldText"
+} else {
+  Write-Output 'Skipped: the cmd.exe cases run on Windows only.'
+}
 
 Remove-Item -Recurse -Force $work
 Write-Output ("{0} of {1} checks passed." -f ($checks - $failures), $checks)

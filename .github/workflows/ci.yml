@@ -184,10 +184,13 @@ jobs:
         run: |
           node --test .github/scripts/compose-check.test.mjs
           node .github/scripts/compose-check.mjs
-      # PowerShell 7 is on the runner. The tests use stand-in docker and npm.
+      # PowerShell 7 is on the runner. The tests use stand-in docker and npm (native
+      # stubs that write to stderr) and preview mode for the task registration.
       - name: Test the Windows job wrapper
         shell: pwsh
-        run: ./deploy/windows/run-job.test.ps1
+        run: |
+          ./deploy/windows/run-job.test.ps1
+          ./deploy/windows/register-tasks.test.ps1
       # Every image is built from Amazon's public registry (Node, nginx) and
       # Debian's own repositories (apt), never Docker Hub, which rate-limits
       # shared runner IPs. The Tailscale image is not pulled in CI at all.

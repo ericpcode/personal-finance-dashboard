@@ -18,12 +18,12 @@ Nobody but you runs this: the setup steps, the first upload, and every command o
 
 ## Settings
 
-| Variable                | Meaning                                                                                                                                                                |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OFFSITE_REMOTE`        | The remote's name in the rclone config (letters, digits, `_`, `-`). **Also switches on the `offsite_copy_too_old` alert.** Set it last (see [Order](#order-of-setup)). |
-| `OFFSITE_RCLONE_CONFIG` | Absolute path of the rclone config file. It holds the login token, so it must be outside the repository (the code refuses a path inside it).                           |
-| `OFFSITE_PATH`          | Folder under the remote's root. Default `pfd-backups`. For an S3-compatible remote the first part is the **bucket**, for example `my-bucket/pfd-backups`.              |
-| `OFFSITE_RCLONE_BIN`    | The rclone program, if it is not on `PATH`. Default `rclone`.                                                                                                          |
+| Variable                | Meaning                                                                                                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OFFSITE_REMOTE`        | The remote's name in the rclone config (letters, digits, `_`, `-`). **Also switches on the `offsite_copy_too_old` alert.** Set it last (see [Order](#order-of-setup)).                  |
+| `OFFSITE_RCLONE_CONFIG` | Absolute path of the rclone config file. It holds the login token, so it must be outside the repository (the code refuses a path inside it).                                            |
+| `OFFSITE_PATH`          | Folder under the remote's root. Default `pfd-backups`. For an S3-compatible remote the first part is the **bucket**, for example `my-bucket/pfd-backups`.                               |
+| `OFFSITE_RCLONE_BIN`    | The rclone program, if it is not on `PATH`. Default `rclone`. On Windows with winget, set the full path to the real `rclone.exe` in `be/.env` (see the Google Drive checklist, step 1). |
 
 ## Order of setup
 
@@ -57,6 +57,15 @@ Everything here is done by you, in your browser and a terminal. The Google Cloud
 **Why your own client ID:** rclone's built-in Google client ID is being retired during 2026, and its documentation says creating your own is now required. With the `drive.file` scope, rclone can see only files its own client ID created, so the client ID is part of how you find your backups later. **Write the client ID and client secret in your password manager now.**
 
 1. **Install rclone** on the PC, at the version in `be/Dockerfile` (`RCLONE_VERSION`, currently 1.76.1) so the PC and the container behave the same. For example `winget install Rclone.Rclone` (check the version it installs), or download the zip from `downloads.rclone.org` and check it against that release's `SHA256SUMS`.
+
+   **On Windows, tell the job where rclone really is.** `winget` installs rclone as a shortcut (an alias) that a program with a minimal environment, such as the scheduled job, cannot find. Find the real program:
+
+   ```powershell
+   Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter rclone.exe | Select-Object -ExpandProperty FullName
+   ```
+
+   Then set `OFFSITE_RCLONE_BIN` to that full path in **`be/.env`** (not only in your own shell, which the scheduled task does not share), for example `OFFSITE_RCLONE_BIN=C:\Users\<you>\AppData\Local\Microsoft\WinGet\Packages\<package folder>\rclone.exe`. The path is used as is, so it may contain spaces but no quotes. A winget upgrade changes the folder name: if the job starts failing with "rclone was not found" after an upgrade, look the path up again.
+
 2. **Create a Google Cloud project** (console.cloud.google.com), for example "pfd-backups". Use your own Google account.
 3. **Enable the Google Drive API** for that project.
 4. **Configure the consent screen** (called "OAuth consent screen" or "Google Auth Platform" depending on the console version):
@@ -174,5 +183,5 @@ Written without access to your Google account or storage, so these are untested 
 - `drive.file` with your own client ID against real Drive, and Drive's trash and quota behaviour.
 - `rclone config`, the browser sign-in on Windows, `rclone config reconnect`, and writing the config from a container.
 - The R2 and B2 settings above against real buckets.
-- The `winget` package id.
+- The `winget` package id, and where it puts `rclone.exe` on your PC (the path lookup above is the way to find out).
 - Everything that talks to a real remote. The code's tests use a fake rclone over a temporary folder.

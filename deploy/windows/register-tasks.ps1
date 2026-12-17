@@ -7,6 +7,22 @@
   each task that does not exist yet, and leaves a task that already exists
   alone (it says so) unless you also pass -Replace. Nothing is ever deleted.
 
+  Older tasks count as existing. This PC may already have pfd-daily-sync,
+  pfd-weekly-db-backup and pfd-weekly-tokens-backup, which run the same jobs as
+  finance-sync-all, finance-backup-db and finance-backup-tokens. Creating the
+  new names too would run each job twice, so those are skipped (the preview
+  says which old task covers them). With -Replace, an old-named task is
+  re-registered under its old name, so there is never a duplicate.
+
+  -Only <task name>[,<task name>] limits the run to those tasks (new or old
+  names). An unknown name stops with the list of valid ones.
+
+  Each task runs: cmd.exe /c powershell.exe -NoProfile -ExecutionPolicy Bypass
+  -File run-job.ps1 ... >> log 2>&1. cmd does the redirection, so the log is
+  plain text (not UTF-16) and PowerShell never turns a native program's stderr
+  into an error. If a log file was written as UTF-16 by an older task, delete
+  it once (docs/DEPLOYMENT.md).
+
   Times are this PC's local time. The schedule is meant for US Eastern: set the
   PC's time zone to Eastern, or convert the times with -SyncTime, -BackupTime, -TokensTime, -OffsiteTime and -AlertsTime.
 
@@ -29,19 +45,36 @@ param(
   [string]$TokensTime = '03:05',
   [string]$OffsiteTime = '04:00',
   [string]$AlertsTime = '19:00',
+  [string[]]$Only = @(),
   [switch]$Apply,
-  [switch]$Replace
+  [switch]$Replace,
+  # Tests only: the names of tasks that already exist, instead of asking Windows.
+  [Parameter(DontShow)]
+  [string[]]$ExistingTasks
 )
 
 $ErrorActionPreference = 'Stop'
+
+# With -File, a comma list ("a,b") arrives as one string: split it.
+$Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$useGivenTasks = $PSBoundParameters.ContainsKey('ExistingTasks')
+$ExistingTasks = @($ExistingTasks | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
 # Windows PowerShell 5.1 leaves $PSScriptRoot empty in a parameter default, so
 # the default is worked out here.
 if (-not $RepoRoot) {
   $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 }
+$RepoRoot = $RepoRoot.TrimEnd('\', '/')
 $runner = Join-Path $RepoRoot 'deploy\windows\run-job.ps1'
 $logDir = Join-Path $env:USERPROFILE 'finance-backups'
+
+# The old names of the same jobs (this PC's existing tasks).
+$legacyNames = @{
+  'finance-sync-all'      = 'pfd-daily-sync'
+  'finance-backup-db'     = 'pfd-weekly-db-backup'
+  'finance-backup-tokens' = 'pfd-weekly-tokens-backup'
+}
 
 # name, job, mode, schedule (Daily, or a day of the week), time
 $tasks = @(
@@ -62,26 +95,61 @@ if ($Mode -eq 'container') {
   $tasks += @{ Name = 'finance-backup-offsite-container'; Job = 'backup-offsite'; Mode = 'container'; Day = 'Daily'; Time = $OffsiteTime }
 }
 
+# -Only: names may be new or old; an unknown one stops here.
+$selected = @()
+if ($Only.Count -gt 0) {
+  $valid = @($tasks | ForEach-Object { $_.Name }) + @($legacyNames.Values)
+  foreach ($name in $Only) {
+    if ($valid -notcontains $name) {
+      throw ("Unknown task '{0}' for -Mode {1}. Valid names: {2}" -f $name, $Mode, ($valid -join ', '))
+    }
+    $match = $tasks | Where-Object { $_.Name -eq $name -or $legacyNames[$_.Name] -eq $name }
+    $selected += $match.Name
+  }
+}
+
+# cmd.exe expands %...% even inside quotes and a quote ends the path early.
+foreach ($path in @($runner, $RepoRoot, $logDir)) {
+  if ($path -match '["%]') { throw 'A path contains a quote or a percent sign, which cmd.exe cannot pass safely. Use another folder.' }
+}
+
+function Test-TaskExists([string]$Name) {
+  if ($script:useGivenTasks) {
+    return ($script:ExistingTasks -contains $Name)
+  }
+  try { return [bool](Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue) } catch { return $false }
+}
+
 if (-not $Apply) { Write-Output 'Preview only: nothing is created. Add -Apply to create the tasks.' }
 foreach ($t in $tasks) {
+  if ($selected.Count -gt 0 -and $selected -notcontains $t.Name) { continue }
   $log = Join-Path $logDir ("{0}.log" -f $t.Job)
-  # -Command, not -File: only a shell command line handles the *>> log
-  # redirection (Task Scheduler runs no shell). Single quotes hold the paths.
-  $argument = "-NoProfile -ExecutionPolicy Bypass -Command `"& '$runner' -Job $($t.Job) -Mode $($t.Mode) -RepoRoot '$RepoRoot' *>> '$log'; exit `$LASTEXITCODE`""
+  # cmd does the redirection (Task Scheduler runs no shell): the log stays plain
+  # text and stderr from node or docker cannot become a PowerShell error.
+  $argument = "/c powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$runner`" -Job $($t.Job) -Mode $($t.Mode) -RepoRoot `"$RepoRoot`" >> `"$log`" 2>&1"
   $when = if ($t.Day -eq 'Daily') { "daily at $($t.Time)" } else { "every $($t.Day) at $($t.Time)" }
-  $existing = $null
-  try { $existing = Get-ScheduledTask -TaskName $t.Name -ErrorAction SilentlyContinue } catch { $existing = $null }
-  if ($existing -and -not $Replace) {
-    Write-Output ("{0}: already exists, left alone ({1}); pass -Replace to change it" -f $t.Name, $when)
+
+  # Which name is the task registered under now, if any? The new name first.
+  $existingName = $null
+  if (Test-TaskExists $t.Name) { $existingName = $t.Name }
+  elseif ($legacyNames.ContainsKey($t.Name) -and (Test-TaskExists $legacyNames[$t.Name])) { $existingName = $legacyNames[$t.Name] }
+
+  if ($existingName -and -not $Replace) {
+    if ($existingName -eq $t.Name) {
+      Write-Output ("{0}: already exists, left alone ({1}); pass -Replace to change it" -f $t.Name, $when)
+    } else {
+      Write-Output ("{0}: already covered by {1} (same job), left alone; pass -Replace to re-register it under the name {1}" -f $t.Name, $existingName)
+    }
     continue
   }
-  $verb = if ($existing) { 'would replace' } else { 'would create' }
+  $taskName = if ($existingName) { $existingName } else { $t.Name }
+  $verb = if ($existingName) { 'would replace' } else { 'would create' }
   if (-not $Apply) {
-    Write-Output ("{0}: {1}, {2}, {3} mode: powershell {4}" -f $t.Name, $verb, $when, $t.Mode, $argument)
+    Write-Output ("{0}: {1}, {2}, {3} mode: cmd.exe {4}" -f $taskName, $verb, $when, $t.Mode, $argument)
     continue
   }
   New-Item -ItemType Directory -Force $logDir | Out-Null
-  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argument
+  $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $argument
   if ($t.Day -eq 'Daily') {
     $trigger = New-ScheduledTaskTrigger -Daily -At $t.Time
   } else {
@@ -89,6 +157,6 @@ foreach ($t in $tasks) {
   }
   # Catch up if the PC was off at the scheduled time; only while signed in.
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-  Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-  Write-Output ("{0}: registered, {1}" -f $t.Name, $when)
+  Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+  Write-Output ("{0}: registered, {1}" -f $taskName, $when)
 }
