@@ -9,6 +9,7 @@ import { historyOption } from './historyOption.ts'
 import { RangeSelector } from './RangeSelector.tsx'
 import { DEFAULT_RANGE, type RangeKey } from './ranges.ts'
 
+/** Parked, not deleted: not on the Overview page now. Kept and tested. */
 export function NetWorthHistoryCard() {
   const [range, setRange] = useState<RangeKey>(DEFAULT_RANGE)
   const query = useNetWorthHistory(range)

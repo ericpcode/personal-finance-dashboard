@@ -4,7 +4,7 @@
  * BarChart or PieChart), nothing else gets bundled. Canvas renderer only, so
  * no inline SVG styles are needed under the Content-Security-Policy.
  */
-import { BarChart, LineChart } from 'echarts/charts'
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
 import {
   GridComponent,
   LegendComponent,
@@ -17,6 +17,7 @@ import { DARK_PALETTE, LIGHT_PALETTE } from './chartColors.ts'
 echarts.use([
   LineChart,
   BarChart,
+  PieChart,
   GridComponent,
   LegendComponent,
   TooltipComponent,

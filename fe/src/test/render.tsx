@@ -1,5 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router'
 import { vi } from 'vitest'
 import App from '@/App.tsx'
@@ -27,20 +28,28 @@ export function mockFetch(
   return fetchMock
 }
 
-/** The whole app with real providers, in memory routing, no retries. */
-export function renderApp(options: { route?: string; token?: string } = {}) {
+/** Real providers, in memory routing, no retries, around any element. */
+export function renderWithProviders(
+  ui: ReactElement,
+  options: { route?: string; token?: string } = {},
+) {
   if (options.token) window.sessionStorage.setItem(TOKEN_KEY, options.token)
   return render(
     <ThemeProvider>
       <QueryClientProvider client={createQueryClient({ retry: false })}>
         <AuthProvider>
           <MemoryRouter initialEntries={[options.route ?? '/']}>
-            <App />
+            {ui}
           </MemoryRouter>
         </AuthProvider>
       </QueryClientProvider>
     </ThemeProvider>,
   )
+}
+
+/** The whole app with real providers, in memory routing, no retries. */
+export function renderApp(options: { route?: string; token?: string } = {}) {
+  return renderWithProviders(<App />, options)
 }
 
 type Route = unknown | ((url: string) => Response)

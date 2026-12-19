@@ -1,3 +1,5 @@
+import { allocationInputs } from '@/features/overview/allocationOption.ts'
+import { allocate } from '@/lib/allocation.ts'
 import { amountDisplay } from '@/features/transactions/amountDisplay.ts'
 import { isPositiveMoney } from '@/lib/money.ts'
 import { screen, waitFor, within } from '@testing-library/react'
@@ -511,12 +513,60 @@ describe('demo investment split', () => {
   it('splits the demo accounts the way the card says', async () => {
     const now = await client.getNetWorth()
     expect(now).toMatchObject({
-      investments: '48000.00',
+      investments: '51000.00',
       investments_liquid: '30000.00',
       investments_retirement: '18000.00',
-      investments_other: '0.00',
+      investments_other: '3000.00',
       liquid_assets: '42500.00',
     })
+  })
+})
+
+describe('demo allocation', () => {
+  it('has four slices, with exact percentages that total 100.0, and a debt line', async () => {
+    const now = await createDemoClient(new Date(2026, 5, 15)).getNetWorth()
+    const result = allocate(allocationInputs(now))
+    if (result.kind !== 'ok') throw new Error('expected a split')
+    expect(result.slices.map((s) => s.label)).toEqual([
+      'Cash',
+      'Liquid investments',
+      'Retirement',
+      'Other investments',
+    ])
+    // 12500, 30000, 18000, 3000 of 63500.
+    expect(result.slices.map((s) => s.percent)).toEqual([
+      '19.7%',
+      '47.2%',
+      '28.4%',
+      '4.7%',
+    ])
+    expect(result.slices.reduce((sum, s) => sum + s.units, 0n)).toBe(1000n)
+    expect(now.credit_card_owed).toBe('1250.00')
+  })
+
+  it('shows all four colors and the debt line on the Overview, with no network', async () => {
+    const fetchMock = mockFetch(() => {
+      throw new Error('demo mode must not call fetch')
+    })
+    renderApp()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Try demo data' }))
+    const card = await screen.findByRole('region', {
+      name: 'Net worth allocation',
+    })
+    const list = await within(card).findByRole('list', {
+      name: 'Allocation by bucket',
+    })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(4)
+    expect(
+      within(card).getByText('Credit card balance owed').closest('p'),
+    ).toHaveTextContent('$1,250.00')
+    const colors = [...list.querySelectorAll('li [aria-hidden="true"]')].map(
+      (el) => (el as HTMLElement).style.backgroundColor,
+    )
+    expect(new Set(colors).size).toBe(4)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 
@@ -534,13 +584,14 @@ describe('demo mode', () => {
       await screen.findByText(/Demo data: fake accounts/),
     ).toBeInTheDocument()
     // Fake net worth (whole-dollar demo constants) renders through the real card.
-    expect(await netWorthCard('$56,250.00')).toBeInTheDocument()
+    expect(await netWorthCard('$59,250.00')).toBeInTheDocument()
     // The split shows in the demo too: Liquid (cash + brokerage + crypto) and
-    // Retirement, and no "Other investments" row because it is zero.
+    // Retirement, and an "Other investments" row for the fake health savings.
     const card = screen.getByRole('region', { name: 'Net worth' })
     expect(within(card).getByText('$42,500.00')).toBeVisible()
     expect(within(card).getAllByText('$18,000.00').length).toBeGreaterThan(0)
-    expect(within(card).queryByText('Other investments')).toBeNull()
+    expect(within(card).getByText('Other investments')).toBeVisible()
+    expect(within(card).getAllByText('$3,000.00').length).toBeGreaterThan(0)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(window.sessionStorage.getItem(TOKEN_KEY)).toBeNull()
     expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull()
@@ -570,7 +621,7 @@ describe('demo mode', () => {
     expect(
       await screen.findByText(/Demo data: fake accounts/),
     ).toBeInTheDocument()
-    expect(await netWorthCard('$56,250.00')).toBeInTheDocument()
+    expect(await netWorthCard('$59,250.00')).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /lock|exit demo/i }),
     ).not.toBeInTheDocument()

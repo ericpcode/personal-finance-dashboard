@@ -236,7 +236,9 @@ describe('NetWorthCard', () => {
       }),
     )
     renderApp({ token: TOKEN })
-    expect(await screen.findByText(/No balances yet/)).toBeInTheDocument()
+    expect(
+      await within(card()).findByText(/No balances yet/),
+    ).toBeInTheDocument()
     expect(within(card()).queryByText('$0.00')).not.toBeInTheDocument()
   })
 
@@ -249,21 +251,21 @@ describe('NetWorthCard', () => {
     renderApp({ token: TOKEN })
 
     // Only the net worth card fails; the other cards load.
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    expect(await within(card()).findByRole('alert')).toHaveTextContent(
       'Net worth could not be loaded',
     )
     fail = false
     await userEvent
       .setup()
-      .click(screen.getByRole('button', { name: 'Try again' }))
+      .click(within(card()).getByRole('button', { name: 'Try again' }))
     expect(await within(card()).findByText('$3,100.00')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(card()).queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('reports a bad response shape instead of rendering it', async () => {
     mockFetch(() => jsonResponse({ ...netWorthFixture, net_worth: 3100 }))
     renderApp({ token: TOKEN })
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    expect(await within(card()).findByRole('alert')).toHaveTextContent(
       'unexpected format',
     )
     expect(screen.queryByText(/3,100/)).not.toBeInTheDocument()
@@ -274,7 +276,7 @@ describe('NetWorthCard', () => {
       throw new TypeError('Failed to fetch')
     })
     renderApp({ token: TOKEN })
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    expect(await within(card()).findByRole('alert')).toHaveTextContent(
       'Could not reach the server',
     )
   })

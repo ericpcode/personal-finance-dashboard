@@ -28,11 +28,15 @@ const apiError = (code: string, extra: Record<string, unknown> = {}) => ({
   error: { status: 0, code, message: 'Server text.', ref: REF, ...extra },
 })
 
+/** The Net worth card's region. The allocation card shares its request and has its own alert. */
+const netWorthCard = async () =>
+  screen.findByRole('region', { name: 'Net worth' })
+
 /** The Net worth card's alert, while every other card loads normally. */
 async function netWorthAlert(response: () => Response) {
   mockApi({ netWorth: response })
   renderApp({ token: TOKEN })
-  return screen.findByRole('alert')
+  return within(await netWorthCard()).findByRole('alert')
 }
 
 describe('what each failure says on screen', () => {
@@ -96,7 +100,11 @@ describe('what each failure says on screen', () => {
       throw new DOMException('timed out', 'TimeoutError')
     })
     renderApp({ token: TOKEN })
-    const alert = await screen.findByRole('alert', {}, { timeout: 3000 })
+    const alert = await within(await netWorthCard()).findByRole(
+      'alert',
+      {},
+      { timeout: 3000 },
+    )
     expect(alert).toHaveTextContent('The server took too long to respond.')
     expect(alert).not.toHaveTextContent('Could not reach')
   })
@@ -106,7 +114,7 @@ describe('what each failure says on screen', () => {
       throw new TypeError('Failed to fetch')
     })
     renderApp({ token: TOKEN })
-    const alert = await screen.findByRole('alert')
+    const alert = await within(await netWorthCard()).findByRole('alert')
     expect(alert).toHaveTextContent('Could not reach the server.')
     expect(alert).toHaveTextContent('Check your connection')
     expect(alert).not.toHaveTextContent('too long')
@@ -140,16 +148,18 @@ describe('what each failure says on screen', () => {
           : jsonResponse(netWorthFixture),
     })
     renderApp({ token: TOKEN })
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'needs an update',
-    )
+    expect(
+      await within(await netWorthCard()).findByRole('alert'),
+    ).toHaveTextContent('needs an update')
     fail = false
     await userEvent
       .setup()
-      .click(screen.getByRole('button', { name: 'Try again' }))
+      .click(
+        within(await netWorthCard()).getByRole('button', { name: 'Try again' }),
+      )
     const card = screen.getByRole('region', { name: 'Net worth' })
     expect(await within(card).findByText('$3,100.00')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(card).queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('shows the reference in a way that can be selected and copied', async () => {
@@ -321,7 +331,7 @@ describe('leak test', () => {
         jsonResponse({ ...netWorthFixture, cash: 'SECRET_RECEIVED_VALUE' }),
     })
     renderApp({ token: TOKEN })
-    await screen.findByRole('alert')
+    await within(await netWorthCard()).findByRole('alert')
     const logged = JSON.stringify([warn.mock.calls, error.mock.calls])
     expect(logged).not.toContain('SECRET_RECEIVED_VALUE')
     expect(logged).toContain('kind=invalid_response')

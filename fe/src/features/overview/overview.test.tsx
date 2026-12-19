@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { optionWithSeries, charts } from '@/test/echartsMock.ts'
 import {
   categoryRow,
-  historyFixture,
   jsonResponse,
   spendingFixture,
   summaryFixture,
@@ -29,163 +28,73 @@ const urlsFor = (fetchMock: ReturnType<typeof mockApi>, path: string) =>
     .map(([u]) => String(u))
     .filter((u) => u.split('?')[0] === path)
 
-describe('Net worth history card', () => {
-  it('shows placeholders and no numbers while loading', async () => {
-    mockApi({ history: () => new Promise<Response>(() => {}) as never })
-    renderApp({ token: TOKEN })
-    const card = await region('Net worth history')
-    const loading = within(card).getByRole('status', {
-      name: 'Loading net worth history',
-    })
-    // The placeholder holds no digits, so no number can flash while loading.
-    expect(loading.textContent).not.toMatch(/\$|\d/)
-  })
-
-  it('shows an error with a working retry, and the other cards still load', async () => {
-    let ok = false
-    mockApi({
-      history: () => (ok ? jsonResponse(historyFixture(30)) : fail()),
-    })
-    renderApp({ token: TOKEN })
-
-    const card = await region('Net worth history')
-    expect(await within(card).findByRole('alert')).toHaveTextContent(
-      'Net worth history could not be loaded',
-    )
-    // One broken endpoint does not blank the rest of the page.
-    expect(
-      await within(await region('Net worth')).findByText('$3,100.00'),
-    ).toBeInTheDocument()
-    expect(
-      await within(await region('This month')).findByText('$2,500.00'),
-    ).toBeInTheDocument()
-    expect(
-      within(await region('Top spending categories')).queryByRole('alert'),
-    ).toBeNull()
-
-    ok = true
-    await userEvent
-      .setup()
-      .click(within(card).getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(optionWithSeries('Net worth')).toBeDefined())
-    expect(within(card).queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  it('says there is no history yet when there are no points', async () => {
-    mockApi({ history: historyFixture(0) })
-    renderApp({ token: TOKEN })
-    const card = await region('Net worth history')
-    expect(await within(card).findByText(/No history yet/)).toBeInTheDocument()
-    expect(optionWithSeries('Net worth')).toBeUndefined()
-  })
-
-  it('shows the "builds daily" note instead of an empty chart for one day', async () => {
-    mockApi({ history: historyFixture(1) })
-    renderApp({ token: TOKEN })
-    const card = await region('Net worth history')
-    expect(
-      await within(card).findByText('History builds daily, 1 day so far.'),
-    ).toBeInTheDocument()
-    expect(
-      within(card).getByText(/Jun 15, 2026: net worth \$3,100\.00/),
-    ).toBeInTheDocument()
-    expect(
-      charts.some(
-        (c) =>
-          c.option &&
-          !c.disposed &&
-          (c.option.series as { name?: string }[])?.some(
-            (s) => s.name === 'Net worth',
-          ),
-      ),
-    ).toBe(false)
-  })
-
-  it('draws markers on every day while history is sparse', async () => {
-    mockApi({ history: historyFixture(4) })
-    renderApp({ token: TOKEN })
-    await waitFor(() => expect(optionWithSeries('Net worth')).toBeDefined())
-    const option = optionWithSeries('Net worth')!
-    expect(option.series.map((s) => s.name)).toEqual([
-      'Net worth',
-      'Cash',
-      'Investments (total)',
-    ])
-    expect(option.series[0].showSymbol).toBe(true)
-  })
-
-  it('draws no markers on a long history', async () => {
-    mockApi({ history: historyFixture(120) })
-    renderApp({ token: TOKEN })
-    await waitFor(() => expect(optionWithSeries('Net worth')).toBeDefined())
-    expect(optionWithSeries('Net worth')!.series[0].showSymbol).toBe(false)
-  })
-
-  it('has a labeled chart and a hidden table with every value', async () => {
-    mockApi({ history: historyFixture(3) })
-    renderApp({ token: TOKEN })
-    const card = await region('Net worth history')
-    const chart = await within(card).findByRole('img')
-    expect(chart).toHaveAccessibleName(
-      /Net worth, cash and investments from Jun 13, 2026 to Jun 15, 2026\. Net worth went from \$3,100\.00 to \$3,100\.00\./,
-    )
-    const table = within(card).getByRole('table', {
-      name: 'Net worth history by day',
-    })
-    const rows = within(table).getAllByRole('row')
-    expect(rows).toHaveLength(4) // header + 3 days
-    expect(
-      within(rows[1])
-        .getAllByRole('cell')
-        .map((c) => c.textContent),
-    ).toEqual(['$3,100.00', '$1,000.00', '$2,500.00'])
-    expect(within(rows[1]).getByRole('rowheader')).toHaveTextContent(
-      'Jun 13, 2026',
-    )
-    // Hidden from sight (not from screen readers) by a clipping wrapper.
-    expect(table.parentElement).toHaveClass('sr-only')
-  })
-
-  it('asks for each range with the right dates, and labels All as the API maximum', async () => {
+describe('Overview page', () => {
+  it('does not show or fetch the parked net worth history', async () => {
     const fetchMock = mockApi()
     renderApp({ token: TOKEN })
-    const card = await region('Net worth history')
-    const user = userEvent.setup()
+    await region('Net worth allocation')
+    await within(await region('This month')).findByText('$2,500.00')
+    expect(
+      screen.queryByRole('region', { name: 'Net worth history' }),
+    ).toBeNull()
+    expect(screen.queryByText('Net worth history')).toBeNull()
+    expect(urlsFor(fetchMock, '/api/net-worth/history')).toHaveLength(0)
+  })
 
-    // Default: 90 days ending today (2026-06-15, Eastern).
+  it('makes exactly one /net-worth request for the two cards that use it', async () => {
+    const fetchMock = mockApi()
+    renderApp({ token: TOKEN })
+    expect(
+      await within(await region('Net worth')).findByText('$3,100.00'),
+    ).toBeVisible()
     await waitFor(() =>
-      expect(urlsFor(fetchMock, '/api/net-worth/history')).toHaveLength(1),
+      expect(
+        within(
+          screen.getByRole('region', { name: 'Net worth allocation' }),
+        ).getByRole('list'),
+      ).toBeVisible(),
     )
-    expect(paramsOf(urlsFor(fetchMock, '/api/net-worth/history')[0])).toEqual({
-      from: '2026-03-17',
-      to: '2026-06-15',
-    })
-    expect(
-      within(card).getByRole('button', { name: '90 days' }),
-    ).toHaveAttribute('aria-pressed', 'true')
+    expect(urlsFor(fetchMock, '/api/net-worth')).toHaveLength(1)
+  })
 
-    const expectations: [string, string][] = [
-      ['30 days', '2026-05-16'],
-      ['1 year', '2025-06-15'],
-      ['All (up to 2 years)', '2024-06-14'], // 731 days, the API maximum
-    ]
-    for (const [label, from] of expectations) {
-      await user.click(within(card).getByRole('button', { name: label }))
-      await waitFor(() =>
-        expect(
-          urlsFor(fetchMock, '/api/net-worth/history').map(
-            (u) => paramsOf(u).from,
-          ),
-        ).toContain(from),
-      )
-      expect(within(card).getByRole('button', { name: label })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      )
-    }
+  it('stacks the cards with no gap: net worth, allocation, then the month cards', async () => {
+    mockApi()
+    renderApp({ token: TOKEN })
+    await region('Top spending categories')
+    const names = screen
+      .getAllByRole('region')
+      .map((r) => r.getAttribute('aria-labelledby'))
+      .map((id) => document.getElementById(id!)?.textContent)
+    expect(names).toEqual([
+      'Net worth',
+      'Net worth allocation',
+      'This month',
+      'Income vs spending',
+      'Top spending categories',
+    ])
+    // Cards are direct children of one spaced stack, with nothing between them.
+    const stack = screen.getByRole('region', {
+      name: 'Net worth',
+    }).parentElement!
+    expect(stack.className).toContain('space-y-6')
+    const kids = [...stack.children]
+    expect(kids[0]?.tagName).toBe('H1')
+    expect(kids[1]).toBe(screen.getByRole('region', { name: 'Net worth' }))
+    expect(kids[2]).toBe(
+      screen.getByRole('region', { name: 'Net worth allocation' }),
+    )
+    // Nothing empty is left where the history card used to be.
     expect(
-      within(card).getByRole('button', { name: 'All (up to 2 years)' }),
-    ).toHaveAttribute('title', expect.stringContaining('731 days'))
+      kids.filter((k) => k.tagName !== 'H1' && k.childElementCount === 0),
+    ).toHaveLength(0)
+  })
+
+  it('one broken endpoint does not blank the allocation card or the others', async () => {
+    mockApi({ summary: () => jsonResponse({}, 500) })
+    renderApp({ token: TOKEN })
+    expect(
+      await within(await region('Net worth allocation')).findByRole('list'),
+    ).toBeVisible()
   })
 })
 
@@ -573,9 +482,6 @@ describe('month selection', () => {
     expect(
       paramsOf(urlsFor(fetchMock, '/api/spending/categories')[0]).month,
     ).toBe('2027-01')
-    expect(paramsOf(urlsFor(fetchMock, '/api/net-worth/history')[0]).to).toBe(
-      '2027-01-05',
-    )
   })
 
   it('late on June 30 in New York (already July in UTC) is still June', async () => {
@@ -599,9 +505,6 @@ describe('month selection', () => {
     expect(
       paramsOf(urlsFor(fetchMock, '/api/spending/categories')[0]).month,
     ).toBe('2026-06')
-    expect(paramsOf(urlsFor(fetchMock, '/api/net-worth/history')[0]).to).toBe(
-      '2026-06-30',
-    )
   })
 
   it('at midnight Eastern it becomes July', async () => {
