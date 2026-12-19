@@ -406,6 +406,26 @@ describe('demo data matches the real API schemas', () => {
     })
   })
 
+  it('gives holdings fake times relative to its own now', async () => {
+    const now = new Date('2026-06-15T16:00:30Z')
+    const { accounts } = await createDemoClient(now).getHoldings()
+    for (const a of accounts) {
+      expect(a.synced_at).toBe('2026-06-15T14:00:00.000Z')
+    }
+    const crypto = accounts.find((a) => a.account_type === 'crypto')!
+    const times = crypto.positions.map((p) => p.price_as_of)
+    expect(times).toEqual([
+      '2026-06-15T15:45:00.000Z',
+      '2026-06-15T15:40:00.000Z',
+    ])
+    // The oldest coin price time, as the API would report it.
+    expect(crypto.prices_as_of).toBe('2026-06-15T15:40:00.000Z')
+    for (const a of accounts.filter((x) => x.account_type !== 'crypto')) {
+      expect(a.prices_as_of).toBeNull()
+      expect(a.positions.every((p) => p.price_as_of === null)).toBe(true)
+    }
+  })
+
   it('uses only obviously fake names', async () => {
     const text = JSON.stringify(await client.getAccounts())
     expect(text).toMatch(/Demo/)

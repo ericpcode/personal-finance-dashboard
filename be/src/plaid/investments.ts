@@ -151,6 +151,7 @@ export async function syncHoldings(args: {
             securityType: h.securityType,
             price: h.price,
             marketValue: h.marketValue,
+            priceDatetime: h.priceDatetime,
             asOf: today,
           })),
         )

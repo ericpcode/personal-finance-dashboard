@@ -17,6 +17,7 @@ const pos = (symbol: string, over: Partial<Position> = {}): Position => ({
   price: '100.00000000',
   market_value: '1000.00',
   cost_basis: null,
+  price_as_of: null,
   ...over,
 })
 
@@ -26,10 +27,16 @@ const BROKERAGE = {
   institution: 'Test Brokerage',
   account_type: 'brokerage' as const,
   as_of: '2026-06-15',
+  // Fake times. Mixed price times: the header falls back to the sync time.
+  synced_at: '2026-06-15T10:05:00.000Z',
+  prices_as_of: null,
   total_market_value: '1610.00',
   unpriced: 1,
   positions: [
-    pos('AAA', { market_value: '1000.00' }),
+    pos('AAA', {
+      market_value: '1000.00',
+      price_as_of: '2026-06-15T18:45:00.000Z',
+    }),
     pos('BBB', {
       quantity: '123456789012345678901234567890.12345678',
       price: '0.00000001',
@@ -44,6 +51,8 @@ const CRYPTO = {
   institution: 'Test Exchange',
   account_type: 'crypto' as const,
   as_of: '2026-06-14',
+  synced_at: '2026-06-14T10:05:00.000Z',
+  prices_as_of: '2026-06-15T03:30:00.000Z',
   total_market_value: '300.00',
   unpriced: 0,
   positions: [
@@ -53,6 +62,7 @@ const CRYPTO = {
       quantity: '0.12345678',
       price: '2430.12000000',
       market_value: '300.00',
+      price_as_of: '2026-06-15T03:30:00.000Z',
     }),
   ],
 }
@@ -114,15 +124,52 @@ describe('Holdings page: groups', () => {
     expect(await group('Test Exchange, Test Wallet')).toBeVisible()
   })
 
-  it('shows the API values as given: group value, total, as-of', async () => {
+  it('shows the API values as given: group value and total', async () => {
     fakeApi()
     open()
     const g = await group(/Test Brokerage Individual/)
     expect(within(g).getByText('$1,610.00')).toBeVisible()
-    expect(within(g).getByText(/as of Jun 15, 2026/)).toBeVisible()
     expect(screen.getByText('$1,910.00')).toBeVisible()
+  })
+
+  it('labels the sync time when the prices have no single time', async () => {
+    fakeApi()
+    open()
+    const g = await group(/Test Brokerage Individual/)
+    const time = within(g).getByText('Jun 15, 2026, 6:05 AM EDT')
+    expect(time.tagName).toBe('TIME')
+    expect(time).toHaveAttribute('datetime', '2026-06-15T10:05:00.000Z')
+    expect(time.parentElement?.textContent).toBe(
+      'Last synced Jun 15, 2026, 6:05 AM EDT',
+    )
+    expect(within(g).queryByText(/Prices as of/)).toBeNull()
+  })
+
+  it('labels the price time when every price has one, in local time', async () => {
+    fakeApi()
+    open()
     const crypto = await group(/Test Wallet/)
-    expect(within(crypto).getByText(/as of Jun 14, 2026/)).toBeVisible()
+    // 03:30 UTC on Jun 15 is still Jun 14 in New York.
+    const time = within(crypto).getByText('Jun 14, 2026, 11:30 PM EDT', {
+      selector: 'h2 time',
+    })
+    expect(time).toHaveAttribute('datetime', '2026-06-15T03:30:00.000Z')
+    expect(time.parentElement?.textContent).toBe(
+      'Prices as of Jun 14, 2026, 11:30 PM EDT',
+    )
+    expect(within(crypto).queryByText(/Last synced/)).toBeNull()
+    // One price time for the whole account: no per-row times.
+    expect(within(crypto).queryByText(/Price as of/)).toBeNull()
+  })
+
+  it('shows each price’s time only where the times differ', async () => {
+    fakeApi()
+    open()
+    const g = await group(/Test Brokerage Individual/)
+    const rowTime = within(g).getByText('Jun 15, 2:45 PM EDT')
+    expect(rowTime.tagName).toBe('TIME')
+    expect(rowTime).toHaveAttribute('datetime', '2026-06-15T18:45:00.000Z')
+    expect(within(g).getAllByText('Price as of')).toHaveLength(1)
   })
 
   it('collapses and expands, open by default', async () => {

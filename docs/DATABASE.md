@@ -29,7 +29,7 @@ Status: the schema, data loading, Plaid sync, classification, encrypted backups,
 | `transactions` | Bank and card activity. Unique on `(account_id, external_id)` where set. Has `flow_type`, `transfer_pair_id`, `category_id`, `category_source` (`plaid` / `rule` / `manual`), `dedupe_key`, `pending`. |
 | `categories` | Category tree (`parent_id`). |
 | `category_rules` | User-defined rules, applied in ascending `priority`; first match wins. Match on description or merchant (`contains` / `equals` / `regex`), optional account and signed amount range, optional `flow_type` override. |
-| `holdings` | Positions per account per day (`as_of`), with symbol, quantity, price, market value, cost basis. |
+| `holdings` | Positions per account per day (`as_of`), with symbol, quantity, price, market value, cost basis. `price_datetime` (timestamptz, nullable) is when the price was current, kept from Plaid's `institution_price_datetime` when the institution sends a real time (a placeholder midnight-UTC time is stored as null). Rows that existed before this column was added stay null until the next sync rewrites that day's holdings; most stock and fund prices stay null for good. Each sync deletes and re-inserts the day's rows, so `created_at` is when the sync last wrote the account: the API's "Last synced" fallback reads it, so that fallback works right away for old rows too. |
 | `trades` | Investment activity (buy, sell, dividend, interest, fee, transfer, reinvest, other). |
 | `balance_snapshots` | One balance per account per day. Net worth reads from here. |
 | `import_batches` | Tracks CSV imports so a bad import can be rolled back. |

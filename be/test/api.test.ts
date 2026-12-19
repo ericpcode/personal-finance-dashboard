@@ -581,12 +581,26 @@ describe('GET /api/holdings', () => {
       total_market_value: '1610.00',
       unpriced: 1,
       as_of: '2026-06-15',
+      synced_at: '2026-06-15T10:05:00.000Z',
+      prices_as_of: null,
+    })
+    expect(res.body.accounts[1]).toMatchObject({
+      synced_at: '2026-06-15T10:05:00.000Z',
+      prices_as_of: '2026-06-14T20:00:00.000Z',
     })
     expect(res.body.accounts[0].positions[0]).toMatchObject({
       symbol: 'FAKEA',
       quantity: '10.00000000',
       market_value: '1000.00',
+      price_as_of: '2026-06-15T14:32:00.000Z',
     })
+    // The new fields are always present: null, never left out.
+    for (const account of res.body.accounts) {
+      expect(account).toHaveProperty('prices_as_of')
+      for (const position of account.positions) {
+        expect(position).toHaveProperty('price_as_of')
+      }
+    }
   })
 
   it('takes no parameters', async () => {

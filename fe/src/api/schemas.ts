@@ -11,6 +11,10 @@ const money = z.string().regex(/^-?\d+\.\d{2}$/, 'money')
 /** Quantities and prices have more decimals ("10.00000000"). */
 const decimal = z.string().regex(/^-?\d+(\.\d+)?$/, 'decimal')
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date')
+/** An instant in UTC, as the backend writes it ("2026-06-15T14:32:00.000Z"). */
+const isoDateTime = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/, 'datetime')
 const isoMonth = z.string().regex(/^\d{4}-\d{2}$/, 'month')
 const id = z.string().min(1)
 
@@ -179,6 +183,10 @@ export const holdingsSchema = z.object({
       institution: z.string(),
       account_type: accountType,
       as_of: isoDate,
+      /** When the sync last wrote this account's holdings. */
+      synced_at: isoDateTime,
+      /** Oldest price time, set only when every priced position has one. */
+      prices_as_of: isoDateTime.nullable(),
       total_market_value: money,
       unpriced: z.number().int().nonnegative(),
       positions: z.array(
@@ -190,6 +198,8 @@ export const holdingsSchema = z.object({
           price: decimal.nullable(),
           market_value: money.nullable(),
           cost_basis: money.nullable(),
+          /** When the price was current, if the institution said. */
+          price_as_of: isoDateTime.nullable(),
         }),
       ),
     }),

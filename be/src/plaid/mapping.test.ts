@@ -10,6 +10,7 @@ import {
   mapTransaction,
   plaidNumberToCents,
   plaidNumberToDecimal8,
+  priceDatetime,
   transactionAmount,
 } from './mapping.js'
 
@@ -357,5 +358,59 @@ describe('mapHoldingsDetailed', () => {
     // Zero is a quantity: it is kept.
     expect(out.mapped).toHaveLength(1)
     expect(out.noQuantity.size).toBe(0)
+  })
+})
+
+describe('priceDatetime', () => {
+  it('keeps a real time as an instant', () => {
+    expect(priceDatetime('2026-06-15T14:32:05Z', 1)?.toISOString()).toBe(
+      '2026-06-15T14:32:05.000Z',
+    )
+    expect(priceDatetime('2026-06-15T10:32:05-04:00', 1)?.toISOString()).toBe(
+      '2026-06-15T14:32:05.000Z',
+    )
+    expect(priceDatetime('2026-06-15T14:32:05.250Z', 1)?.toISOString()).toBe(
+      '2026-06-15T14:32:05.250Z',
+    )
+  })
+
+  it('treats a placeholder midnight as no time', () => {
+    expect(priceDatetime('2026-06-15T00:00:00Z', 1)).toBeNull()
+    expect(priceDatetime('2026-06-15T00:00:00.000Z', 1)).toBeNull()
+    expect(priceDatetime('2026-06-15T00:00:00+00:00', 1)).toBeNull()
+  })
+
+  it('is null when missing, unparseable, date-only, or there is no price', () => {
+    expect(priceDatetime(undefined, 1)).toBeNull()
+    expect(priceDatetime(null, 1)).toBeNull()
+    expect(priceDatetime('2026-06-15', 1)).toBeNull()
+    expect(priceDatetime('not a time', 1)).toBeNull()
+    expect(priceDatetime('2026-13-45T10:00:00Z', 1)).toBeNull()
+    expect(priceDatetime('2026-06-15T14:32:05Z', null)).toBeNull()
+  })
+
+  it('is carried by mapHoldings', () => {
+    const [h] = mapHoldings(
+      [
+        {
+          account_id: 'acct',
+          security_id: 's1',
+          quantity: 1,
+          cost_basis: null,
+          institution_price: 2,
+          institution_value: 2,
+          institution_price_datetime: '2026-06-15T14:32:05Z',
+        } as never,
+      ],
+      [
+        {
+          security_id: 's1',
+          ticker_symbol: 'FAKEC',
+          name: null,
+          type: null,
+        } as never,
+      ],
+    )
+    expect(h?.priceDatetime?.toISOString()).toBe('2026-06-15T14:32:05.000Z')
   })
 })
