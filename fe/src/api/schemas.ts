@@ -22,6 +22,7 @@ export const accountTypes = [
   'brokerage',
   'retirement',
   'crypto',
+  'investment_other',
   'other',
 ] as const
 const accountType = z.enum(accountTypes)
@@ -81,10 +82,19 @@ export const netWorthAccountSchema = z.object({
 /** The split shared by the net worth card and each history point. */
 const netWorthTotals = {
   cash: money,
+  /** All investments: liquid + retirement + other. */
   investments: money,
+  /** Brokerage and crypto: can be sold, but not the same as cash. */
+  investments_liquid: money,
+  investments_retirement: money,
+  /** HSA, 529, annuities, and subtypes that are not recognised. */
+  investments_other: money,
+  /** cash + investments_liquid. */
+  liquid_assets: money,
   total_assets: money,
   credit_debt: money,
   net_worth: money,
+  /** Cash after debt (cash + credit_debt). */
   liquid: money,
 }
 

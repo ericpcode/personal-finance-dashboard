@@ -72,8 +72,9 @@ export function HoldingsPage() {
           </span>
         </p>
         <p className="text-xs text-muted-foreground">
-          Investments are not liquid: brokerage, retirement, and crypto.
-          Positions with no price are left out of the values.
+          Brokerage, crypto, and retirement accounts are all here. They are not
+          cash: selling takes time and prices move. Positions with no price are
+          left out of the values.
         </p>
         {top.rows.length > 0 && (
           <CardShell id="holdings-chart-title" title="Largest holdings">

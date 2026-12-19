@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from '@/components/ui/card.tsx'
 import { Skeleton } from '@/components/ui/skeleton.tsx'
-import { formatDate, formatMoney } from '@/lib/money.ts'
+import { formatDate, formatMoney, isZeroMoney } from '@/lib/money.ts'
 import { ErrorDetail } from './ErrorDetail.tsx'
 import { errorMessage } from './errorMessage.ts'
 
@@ -18,15 +18,20 @@ function Row({
   hint,
   value,
   strong,
+  part,
 }: {
   label: string
   hint?: string
   value: string
   strong?: boolean
+  /** A part of the row above it: indented and lighter. */
+  part?: boolean
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 py-2">
-      <dt className="text-sm">
+    <div
+      className={`flex items-baseline justify-between gap-4 py-2 ${part ? 'pl-4' : ''}`}
+    >
+      <dt className={`text-sm ${part ? 'text-muted-foreground' : ''}`}>
         <span className={strong ? 'font-medium' : undefined}>{label}</span>
         {hint && (
           <span className="block text-xs text-muted-foreground">{hint}</span>
@@ -55,17 +60,75 @@ function Loaded({ data }: { data: NetWorth }) {
         </p>
       )}
 
+      <div
+        className="mt-6 grid gap-4 sm:grid-cols-2"
+        role="group"
+        aria-label="Liquid and retirement"
+      >
+        <div className="rounded-md border p-4">
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Liquid
+          </p>
+          <p className="money mt-1 text-2xl font-semibold">
+            {formatMoney(data.liquid_assets)}
+          </p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Cash {formatMoney(data.cash)} available now, plus{' '}
+            {formatMoney(data.investments_liquid)} in brokerage and crypto.
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Brokerage and crypto can be sold, but it takes time and prices move,
+            so they are not the same as cash.
+          </p>
+        </div>
+        <div className="rounded-md border p-4">
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Retirement
+          </p>
+          <p className="money mt-1 text-2xl font-semibold">
+            {formatMoney(data.investments_retirement)}
+          </p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            401(k), IRA, Roth and similar accounts.
+          </p>
+        </div>
+      </div>
+
       <dl className="mt-6 grid gap-x-12 gap-y-4 md:grid-cols-2">
         <div className="divide-y">
           <h3 className="pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
             Assets
           </h3>
-          <Row label="Cash" hint="Checking and savings" value={data.cash} />
+          <Row
+            label="Cash"
+            hint="Checking and savings, available now"
+            value={data.cash}
+          />
           <Row
             label="Investments"
-            hint="Not liquid: brokerage, retirement, crypto"
+            hint="All investment accounts, in the parts below"
             value={data.investments}
           />
+          <Row
+            part
+            label="Liquid investments"
+            hint="Brokerage and crypto: can be sold, not instant cash"
+            value={data.investments_liquid}
+          />
+          <Row
+            part
+            label="Retirement"
+            hint="401(k), IRA, Roth and similar"
+            value={data.investments_retirement}
+          />
+          {!isZeroMoney(data.investments_other) && (
+            <Row
+              part
+              label="Other investments"
+              hint="HSA, 529, annuities, and accounts of an unrecognised kind"
+              value={data.investments_other}
+            />
+          )}
           <Row label="Total assets" value={data.total_assets} strong />
         </div>
         <div className="divide-y">
@@ -78,7 +141,7 @@ function Loaded({ data }: { data: NetWorth }) {
             value={data.credit_debt}
           />
           <Row
-            label="Liquid"
+            label="Cash after debt"
             hint="Cash minus credit debt"
             value={data.liquid}
             strong

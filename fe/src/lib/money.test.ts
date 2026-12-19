@@ -7,6 +7,7 @@ import {
   formatMonth,
   formatMonthShort,
   isMoneyString,
+  isZeroMoney,
   isNegativeMoney,
   isPositiveMoney,
   sumMoney,
@@ -172,5 +173,16 @@ describe('month and short date labels', () => {
     expect(formatDateShort('2026-06-05')).toBe('Jun 5')
     expect(formatMonth('2026-13')).toBe('—')
     expect(formatDateShort('nope')).toBe('—')
+  })
+})
+
+describe('isZeroMoney', () => {
+  it('is true only for a zero decimal', () => {
+    for (const v of ['0.00', '-0.00', '0', '000.000']) {
+      expect(isZeroMoney(v)).toBe(true)
+    }
+    for (const v of ['0.01', '-0.01', '10.00', '', 'abc', '$0.00', '0.0.0']) {
+      expect(isZeroMoney(v)).toBe(false)
+    }
   })
 })

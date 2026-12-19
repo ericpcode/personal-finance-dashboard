@@ -147,8 +147,11 @@ const LONG_DESCRIPTION =
   'DEMO VERY LONG MERCHANT DESCRIPTION WITH STORE NUMBER 000123 AND REFERENCE ' +
   'CODE ABCDEF123456 ONLINE PURCHASE ORDER 987654 FREE SHIPPING EXAMPLE ONLY'
 
-// cash 12500, investments 48000, credit_debt -4250.
+// cash 12500, investments 48000 (30000 liquid: brokerage and crypto, 18000
+// retirement, none other), credit_debt -4250.
 const END = { cash: 12500, investments: 48000, debt: -4250 }
+// Retirement's share of the investments, so the parts always add up.
+const RETIREMENT_SHARE = 0.375
 // A year of daily history, so the 30/90/365-day ranges all have data.
 const HISTORY_DAYS = 365
 
@@ -173,14 +176,24 @@ export function createDemoData(now: Date = new Date()) {
     })),
   }
 
-  const totals = (cash: number, investments: number, debt: number) => ({
-    cash: money(cash),
-    investments: money(investments),
-    total_assets: money(cash + investments),
-    credit_debt: money(debt),
-    net_worth: money(cash + investments + debt),
-    liquid: money(cash + debt),
-  })
+  // Retirement is a round amount, and liquid is what is left of the total, so
+  // liquid + retirement is exactly investments (the demo has no "other").
+  const totals = (cash: number, investments: number, debt: number) => {
+    const retirement = Math.round((investments * RETIREMENT_SHARE) / 10) * 10
+    const liquidInvestments = investments - retirement
+    return {
+      cash: money(cash),
+      investments: money(investments),
+      investments_liquid: money(liquidInvestments),
+      investments_retirement: money(retirement),
+      investments_other: money(0),
+      liquid_assets: money(cash + liquidInvestments),
+      total_assets: money(cash + investments),
+      credit_debt: money(debt),
+      net_worth: money(cash + investments + debt),
+      liquid: money(cash + debt),
+    }
+  }
 
   const netWorth: NetWorth = {
     ...totals(END.cash, END.investments, END.debt),

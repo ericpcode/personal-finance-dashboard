@@ -31,21 +31,88 @@ describe('NetWorthCard', () => {
     const view = within(card())
     expect(view.getByText('As of Jun 15, 2026')).toBeInTheDocument()
 
-    const rows = new Map(
-      view
-        .getAllByText(/^(Cash|Investments|Total assets|Credit debt|Liquid)$/)
-        .map((label) => [
-          label.textContent,
-          label.closest('div')!.textContent ?? '',
-        ]),
-    )
-    expect(rows.get('Cash')).toContain('$1,000.00')
-    expect(rows.get('Investments')).toContain('$2,500.00')
-    expect(rows.get('Total assets')).toContain('$3,500.00')
-    expect(rows.get('Credit debt')).toContain('-$400.00')
-    expect(rows.get('Liquid')).toContain('$600.00')
-    expect(view.getByText(/Not liquid/)).toBeInTheDocument()
+    const row = (label: string) =>
+      view.getByText(label, { selector: 'dt span' }).closest('div')!
+        .textContent ?? ''
+    expect(row('Cash')).toContain('$1,000.00')
+    expect(row('Investments')).toContain('$2,500.00')
+    expect(row('Total assets')).toContain('$3,500.00')
+    expect(row('Credit debt')).toContain('-$400.00')
+    expect(row('Cash after debt')).toContain('$600.00')
     expect(view.getByText('Assets')).toBeInTheDocument()
+    expect(view.queryByText(/Not liquid/)).toBeNull()
+  })
+
+  it('shows the investment parts under the total', async () => {
+    mockFetch(() => jsonResponse(netWorthFixture))
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    const view = within(card())
+    const row = (label: string) =>
+      view.getByText(label, { selector: 'dt span' }).closest('div')!
+        .textContent ?? ''
+    expect(row('Liquid investments')).toContain('$1,500.00')
+    expect(row('Retirement')).toContain('$800.00')
+    expect(row('Other investments')).toContain('$200.00')
+  })
+
+  it('shows Liquid and Retirement as headlines', async () => {
+    mockFetch(() => jsonResponse(netWorthFixture))
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    const group = within(
+      within(card()).getByRole('group', { name: 'Liquid and retirement' }),
+    )
+    // Liquid is cash plus liquid investments (1000 + 1500), not net of debt.
+    expect(group.getByText('Liquid').closest('div')!.textContent).toContain(
+      '$2,500.00',
+    )
+    expect(group.getByText('Retirement').closest('div')!.textContent).toContain(
+      '$800.00',
+    )
+  })
+
+  it('does not present brokerage and crypto as cash', async () => {
+    mockFetch(() => jsonResponse(netWorthFixture))
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    const group = within(
+      within(card()).getByRole('group', { name: 'Liquid and retirement' }),
+    )
+    // The two parts are named separately, with the difference spelled out.
+    expect(group.getByText(/Cash \$1,000\.00 available now/)).toBeVisible()
+    expect(group.getByText(/\$1,500\.00 in brokerage and crypto/)).toBeVisible()
+    expect(group.getByText(/not the same as cash/)).toBeVisible()
+    const assets = within(card())
+    expect(
+      assets.getByText(/Checking and savings, available now/),
+    ).toBeVisible()
+    expect(assets.getByText(/can be sold, not instant cash/)).toBeVisible()
+  })
+
+  it('hides Other investments when it is zero (in any spelling)', async () => {
+    for (const zero of ['0.00', '-0.00']) {
+      mockFetch(() =>
+        jsonResponse({ ...netWorthFixture, investments_other: zero }),
+      )
+      const { unmount } = renderApp({ token: TOKEN })
+      await screen.findByText('$3,100.00')
+      expect(within(card()).queryByText('Other investments')).toBeNull()
+      expect(within(card()).getByText('Liquid investments')).toBeVisible()
+      unmount()
+    }
+  })
+
+  it('keeps the old liquid number, now labelled Cash after debt', async () => {
+    mockFetch(() => jsonResponse({ ...netWorthFixture, liquid: '123.45' }))
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    const view = within(card())
+    expect(
+      view.getByText('Cash after debt', { selector: 'dt span' }).closest('div')!
+        .textContent,
+    ).toContain('$123.45')
+    expect(view.getByText('Cash minus credit debt')).toBeVisible()
   })
 
   it('shows large values without losing digits', async () => {

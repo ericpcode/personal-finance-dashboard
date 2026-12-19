@@ -148,6 +148,10 @@ describe('GET /api/net-worth', () => {
     for (const key of [
       'cash',
       'investments',
+      'investments_liquid',
+      'investments_retirement',
+      'investments_other',
+      'liquid_assets',
       'total_assets',
       'credit_debt',
       'net_worth',

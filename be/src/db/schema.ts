@@ -74,6 +74,9 @@ export const accountType = pgEnum('account_type', [
   'brokerage',
   'retirement',
   'crypto',
+  // An investment that is neither liquid nor retirement: HSA, 529, annuities,
+  // and any subtype we do not recognise (src/plaid/mapping.ts).
+  'investment_other',
   'other',
 ])
 

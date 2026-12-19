@@ -59,12 +59,124 @@ describe('mapAccountType', () => {
     ['investment', 'roth', 'retirement'],
     ['investment', 'ira', 'retirement'],
     ['investment', 'crypto exchange', 'crypto'],
-    ['investment', null, 'brokerage'],
+    ['investment', null, 'investment_other'],
+    ['brokerage', 'brokerage', 'brokerage'],
+    ['brokerage', null, 'investment_other'],
     ['loan', 'mortgage', 'loan'],
     ['other', null, 'other'],
     ['something-new', 'whatever', 'other'],
   ])('%s / %s -> %s', (type, subtype, expected) => {
     expect(mapAccountType(type, subtype)).toBe(expected)
+  })
+})
+
+/**
+ * Every subtype Plaid documents for type "investment" (spelling and case as
+ * on https://plaid.com/docs/api/accounts/), with where it must land. A new
+ * Plaid subtype is not in this list, so it falls to investment_other (below).
+ */
+const PLAID_INVESTMENT_SUBTYPES: Record<string, string> = {
+  '529': 'investment_other',
+  '401a': 'retirement',
+  '401k': 'retirement',
+  '403B': 'retirement',
+  '457b': 'retirement',
+  '530a': 'investment_other',
+  brokerage: 'brokerage',
+  'cash isa': 'investment_other',
+  'crypto exchange': 'crypto',
+  'education savings account': 'investment_other',
+  fhsa: 'investment_other',
+  'fixed annuity': 'investment_other',
+  gic: 'investment_other',
+  'health reimbursement arrangement': 'investment_other',
+  hsa: 'investment_other',
+  ira: 'retirement',
+  isa: 'investment_other',
+  keogh: 'retirement',
+  lif: 'retirement',
+  'life insurance': 'investment_other',
+  'line of credit': 'investment_other',
+  lira: 'retirement',
+  lrif: 'retirement',
+  lrsp: 'retirement',
+  'mutual fund': 'brokerage',
+  'non-custodial wallet': 'crypto',
+  'non-taxable brokerage account': 'brokerage',
+  other: 'investment_other',
+  'other annuity': 'investment_other',
+  'other insurance': 'investment_other',
+  pension: 'retirement',
+  'prediction market': 'investment_other',
+  prif: 'retirement',
+  'profit sharing plan': 'retirement',
+  qshr: 'investment_other',
+  rdsp: 'investment_other',
+  resp: 'investment_other',
+  retirement: 'retirement',
+  rlif: 'retirement',
+  roth: 'retirement',
+  'roth 401k': 'retirement',
+  'roth 403B': 'retirement',
+  'roth 457b': 'retirement',
+  'roth pension': 'retirement',
+  'roth profit sharing plan': 'retirement',
+  'roth thrift savings plan': 'retirement',
+  rrif: 'retirement',
+  rrsp: 'retirement',
+  sarsep: 'retirement',
+  'sep ira': 'retirement',
+  'simple ira': 'retirement',
+  sipp: 'retirement',
+  'stock plan': 'brokerage',
+  tfsa: 'investment_other',
+  'thrift savings plan': 'retirement',
+  trust: 'investment_other',
+  ugma: 'brokerage',
+  utma: 'brokerage',
+  'variable annuity': 'investment_other',
+}
+
+describe('mapAccountType: every Plaid investment subtype', () => {
+  it('lists all 59 documented subtypes', () => {
+    expect(Object.keys(PLAID_INVESTMENT_SUBTYPES)).toHaveLength(59)
+  })
+
+  it.each(Object.entries(PLAID_INVESTMENT_SUBTYPES))(
+    'investment / %s -> %s',
+    (subtype, expected) => {
+      expect(mapAccountType('investment', subtype)).toBe(expected)
+    },
+  )
+
+  it('ignores letter case and the old "brokerage" type name', () => {
+    expect(mapAccountType('investment', '403b')).toBe('retirement')
+    expect(mapAccountType('investment', 'ROTH 401K')).toBe('retirement')
+    expect(mapAccountType('brokerage', '401k')).toBe('retirement')
+    expect(mapAccountType('brokerage', 'Mutual Fund')).toBe('brokerage')
+  })
+
+  it('accepts a rollover IRA, even though Plaid reports it as "ira"', () => {
+    expect(mapAccountType('investment', 'Rollover IRA')).toBe('retirement')
+  })
+
+  it('never counts an unknown, empty, or missing subtype as liquid or retirement', () => {
+    for (const subtype of [
+      null,
+      undefined,
+      '',
+      ' ',
+      'new-plaid-thing',
+      '401k ',
+    ]) {
+      expect(mapAccountType('investment', subtype)).toBe('investment_other')
+    }
+  })
+
+  it('does not change non-investment accounts', () => {
+    // An HSA at a bank (depository) is still savings.
+    expect(mapAccountType('depository', 'hsa')).toBe('savings')
+    expect(mapAccountType('credit', 'hsa')).toBe('credit')
   })
 })
 

@@ -12,12 +12,12 @@ export const MARKER_THRESHOLD = 60
 export const SERIES = [
   { key: 'net_worth', name: 'Net worth' },
   { key: 'cash', name: 'Cash' },
-  { key: 'investments', name: 'Investments (not liquid)' },
+  { key: 'investments', name: 'Investments (total)' },
 ] as const
 
 /**
- * Net worth, cash, and investments over time. Investments is dashed with
- * square markers (and named "not liquid") so it never relies on color alone.
+ * Net worth, cash, and investments over time. Investments (total) is dashed with
+ * square markers so it never relies on color alone.
  * Tooltips are built from the original money strings.
  */
 export function historyOption(
@@ -62,7 +62,7 @@ export function historyOption(
           formatDate(p.date),
           `Net worth: ${formatMoney(p.net_worth)}`,
           `Cash: ${formatMoney(p.cash)}`,
-          `Investments (not liquid): ${formatMoney(p.investments)}`,
+          `Investments (total): ${formatMoney(p.investments)}`,
         ].join('<br/>')
       },
     },
@@ -102,7 +102,7 @@ export function historyOption(
         },
       ),
       line(
-        'Investments (not liquid)',
+        'Investments (total)',
         points.map((p) => p.investments),
         palette.investments,
         {

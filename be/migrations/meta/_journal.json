@@ -50,6 +50,13 @@
       "when": 1797457293717,
       "tag": "0006_common_hellion",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797644107058,
+      "tag": "0007_investment_other",
+      "breakpoints": true
     }
   ]
 }
