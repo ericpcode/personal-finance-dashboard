@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   bucketForAccountType,
+  debtClassForAccountType,
   investmentClassForAccountType,
   totalsFromBalances,
 } from './netWorth.js'
@@ -40,6 +41,8 @@ describe('totalsFromBalances', () => {
       liquid_assets: '8000.30',
       total_assets: '8000.30',
       credit_debt: '-1300.05',
+      credit_card_owed: '300.05',
+      loan_owed: '1000.00',
       net_worth: '6700.25',
       liquid: '1700.25',
     })
@@ -145,5 +148,104 @@ describe('the investment split', () => {
     expect(
       totalsFromBalances([{ type: 'brokerage', balance: '-5.00' }]).investments,
     ).toBe('-5.00')
+  })
+})
+
+describe('debtClassForAccountType', () => {
+  it('tells credit cards from loans, and nothing else', () => {
+    expect(debtClassForAccountType('credit')).toBe('credit_card')
+    expect(debtClassForAccountType('loan')).toBe('loan')
+    for (const t of ['checking', 'brokerage', 'other', 'x']) {
+      expect(debtClassForAccountType(t)).toBeNull()
+    }
+  })
+})
+
+describe('what is owed on cards and loans', () => {
+  const cents = (v: string) => {
+    const [whole, frac = ''] = v.replace('-', '').split('.')
+    const n = Number(whole) * 100 + Number(frac.padEnd(2, '0'))
+    return v.startsWith('-') ? -n : n
+  }
+  const items = [
+    { type: 'checking', balance: '900.10' },
+    { type: 'brokerage', balance: '5000.00' },
+    { type: 'credit', balance: '-250.25' },
+    { type: 'credit', balance: '-0.30' },
+    { type: 'loan', balance: '-8000.07' },
+    { type: 'other', balance: '-999.99' },
+  ]
+
+  it('shows owed amounts as positive numbers', () => {
+    const t = totalsFromBalances(items)
+    expect(t.credit_card_owed).toBe('250.55')
+    expect(t.loan_owed).toBe('8000.07')
+  })
+
+  it('splits credit_debt exactly: card owed + loan owed = -credit_debt', () => {
+    const t = totalsFromBalances(items)
+    expect(t.credit_debt).toBe('-8250.62')
+    expect(cents(t.credit_card_owed) + cents(t.loan_owed)).toBe(
+      -cents(t.credit_debt),
+    )
+  })
+
+  it('leaves credit_debt, net_worth, total_assets and liquid as they were', () => {
+    const t = totalsFromBalances(items)
+    expect(t.total_assets).toBe('5900.10')
+    expect(t.net_worth).toBe('-2350.52')
+    expect(cents(t.net_worth)).toBe(
+      cents(t.total_assets) + cents(t.credit_debt),
+    )
+    // liquid is cash after ALL debt, loans included.
+    expect(t.liquid).toBe('-7350.52')
+  })
+
+  it('shows an overpaid card as a negative owed figure, without clamping', () => {
+    const t = totalsFromBalances([
+      { type: 'credit', balance: '40.00' }, // overpaid: stored positive
+      { type: 'credit', balance: '-15.50' },
+    ])
+    expect(t.credit_card_owed).toBe('-24.50')
+    expect(t.credit_debt).toBe('24.50')
+    expect(t.net_worth).toBe('24.50')
+  })
+
+  it('an overpaid card offsets another, and a net credit never shows as -0.00', () => {
+    expect(
+      totalsFromBalances([
+        { type: 'credit', balance: '10.00' },
+        { type: 'credit', balance: '-10.00' },
+      ]).credit_card_owed,
+    ).toBe('0.00')
+  })
+
+  it('no cards or loans: both are 0.00', () => {
+    const t = totalsFromBalances([{ type: 'checking', balance: '5.00' }])
+    expect([t.credit_card_owed, t.loan_owed]).toEqual(['0.00', '0.00'])
+    expect(totalsFromBalances([]).credit_card_owed).toBe('0.00')
+  })
+
+  it('a zero-balance card is zero, and a loan never lands in the card figure', () => {
+    const t = totalsFromBalances([
+      { type: 'credit', balance: '0.00' },
+      { type: 'loan', balance: '-100.00' },
+    ])
+    expect(t.credit_card_owed).toBe('0.00')
+    expect(t.loan_owed).toBe('100.00')
+  })
+
+  it('is exact where floating point is not', () => {
+    const t = totalsFromBalances([
+      { type: 'credit', balance: '-0.10' },
+      { type: 'credit', balance: '-0.20' },
+    ])
+    expect(t.credit_card_owed).toBe('0.30')
+  })
+
+  it('ignores a card with no balance', () => {
+    expect(
+      totalsFromBalances([{ type: 'credit', balance: null }]).credit_card_owed,
+    ).toBe('0.00')
   })
 })

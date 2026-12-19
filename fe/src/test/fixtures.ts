@@ -15,9 +15,12 @@ export const netWorthFixture: NetWorth = {
   liquid_assets: '2500.00',
   total_assets: '3500.00',
   credit_debt: '-400.00',
+  credit_card_owed: '250.00',
+  loan_owed: '150.00',
   net_worth: '3100.00',
   liquid: '600.00',
   as_of: '2026-06-15',
+  credit_card_as_of: '2026-06-14',
   accounts: [
     {
       id: 'test-account-1',
@@ -60,6 +63,8 @@ export function historyFixture(count: number): NetWorthHistory {
       liquid_assets: '2500.00',
       total_assets: '3500.00',
       credit_debt: '-400.00',
+      credit_card_owed: '250.00',
+      loan_owed: '150.00',
       net_worth: '3100.00',
       liquid: '600.00',
     }

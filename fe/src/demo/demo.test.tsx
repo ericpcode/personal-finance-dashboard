@@ -436,6 +436,26 @@ describe('demo investment split', () => {
     }
   })
 
+  it('splits the debt into cards and loans, exactly, today and every day', async () => {
+    const now = await client.getNetWorth()
+    const history = await client.getNetWorthHistory()
+    for (const t of [now, ...history.points]) {
+      expect(cents(t.credit_card_owed) + cents(t.loan_owed)).toBe(
+        -cents(t.credit_debt),
+      )
+      expect(cents(t.net_worth)).toBe(
+        cents(t.total_assets) + cents(t.credit_debt),
+      )
+    }
+    expect(now).toMatchObject({
+      credit_card_owed: '1250.00',
+      loan_owed: '3000.00',
+      credit_debt: '-4250.00',
+    })
+    // The as-of date is the demo's own "today", not a fixed date.
+    expect(now.credit_card_as_of).toBe(now.as_of)
+  })
+
   it('splits the demo accounts the way the card says', async () => {
     const now = await client.getNetWorth()
     expect(now).toMatchObject({

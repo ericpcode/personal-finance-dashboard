@@ -215,9 +215,12 @@ Names and ids only: no counts, amounts, or rule patterns. `parent_id` is `null` 
   "liquid_assets": "17210.00",
   "total_assets": "37210.00",
   "credit_debt": "-12360.00",
+  "credit_card_owed": "360.00",
+  "loan_owed": "12000.00",
   "net_worth": "24850.00",
   "liquid": "3240.00",
   "as_of": "2026-06-15",
+  "credit_card_as_of": "2026-06-15",
   "accounts": [
     {
       "id": "00000000-0000-4000-8000-200000000004",
@@ -236,6 +239,16 @@ Names and ids only: no counts, amounts, or rule patterns. `parent_id` is `null` 
 ```
 
 `as_of` is the newest snapshot date counted (`null` with all-zero totals if there are no snapshots yet).
+
+**Credit cards and loans.** `credit_debt` is still cards plus loans, as stored (negative when owed). Beside it, two fields show the same debt as **positive amounts owed**, from each account's latest current balance (the balance Plaid reported at the last sync that updated it, nothing else):
+
+- `credit_card_owed`: what is owed on `credit` accounts, that is, minus the sum of their balances. It is **negative when the cards are overpaid in total**: it is not clamped, so it always agrees with net worth. A zero-balance card adds 0.00, and a closed (inactive) card is left out once its last snapshot date has passed, as for every account.
+- `loan_owed`: the same for `loan` accounts.
+- `credit_card_owed + loan_owed = -credit_debt`, and `net_worth = total_assets + credit_debt`, to the cent, for the totals and for every history point.
+- `credit_card_as_of`: the newest snapshot **date** among the counted credit cards (snapshots keep no time of day), or `null` if there are none. If one card was last updated earlier, it is marked `stale` in `accounts`.
+- `liquid` is **unchanged**: `cash + credit_debt`, cash after all debt, loans included.
+
+`credit_card_owed` and `loan_owed` are also on every `/api/net-worth/history` point. **These fields are required in the response and in the web app's schema, so the api and web must be deployed together** (an older web build rejects nothing it already knows, but a newer web build rejects an older api that lacks them).
 
 ### `GET /api/net-worth/history`
 
@@ -256,6 +269,8 @@ One point per day, split like `/api/net-worth`. A day with no snapshot for an ac
       "investments": "21610.00",
       "total_assets": "37200.00",
       "credit_debt": "-12359.00",
+      "credit_card_owed": "359.00",
+      "loan_owed": "12000.00",
       "net_worth": "24841.00",
       "liquid": "3231.00"
     },
@@ -265,6 +280,8 @@ One point per day, split like `/api/net-worth`. A day with no snapshot for an ac
       "investments": "21610.00",
       "total_assets": "37210.00",
       "credit_debt": "-12360.00",
+      "credit_card_owed": "360.00",
+      "loan_owed": "12000.00",
       "net_worth": "24850.00",
       "liquid": "3240.00"
     }

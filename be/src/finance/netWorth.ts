@@ -6,7 +6,9 @@
  * Mapping from account_type:
  *   cash         checking, savings
  *   investments  brokerage, crypto, retirement, investment_other
- *   credit_debt  credit, loan (balances are stored negative)
+ *   credit_debt  credit, loan (balances are stored negative). Reported in two
+ *                parts: credit_card_owed (credit) and loan_owed (loan), as
+ *                positive amounts owed, which add up to -credit_debt.
  *   excluded     other (listed, never counted: its sign and meaning are unknown)
  *
  * Investments are split three ways (investmentClassForAccountType), and the
@@ -27,6 +29,8 @@ export type NetWorthBucket = 'cash' | 'investments' | 'credit_debt' | 'excluded'
 
 export type InvestmentClass = 'liquid' | 'retirement' | 'other'
 
+export type DebtClass = 'credit_card' | 'loan'
+
 export function bucketForAccountType(type: string): NetWorthBucket {
   switch (type) {
     case 'checking':
@@ -42,6 +46,18 @@ export function bucketForAccountType(type: string): NetWorthBucket {
       return 'credit_debt'
     default:
       return 'excluded'
+  }
+}
+
+/** Whether a debt account is a credit card or a loan; null for other types. */
+export function debtClassForAccountType(type: string): DebtClass | null {
+  switch (type) {
+    case 'credit':
+      return 'credit_card'
+    case 'loan':
+      return 'loan'
+    default:
+      return null
   }
 }
 
@@ -74,7 +90,15 @@ export interface NetWorthTotals {
   /** cash + investments_liquid (no debt taken off; see `liquid`). */
   liquid_assets: string
   total_assets: string
+  /** Credit cards plus loans, negative when owed (stored sign). */
   credit_debt: string
+  /**
+   * What is owed on credit cards: minus the sum of their current balances, so
+   * positive means owed. Negative means the cards are overpaid in total.
+   */
+  credit_card_owed: string
+  /** What is owed on loans, same sign rule. credit_card_owed + loan_owed = -credit_debt. */
+  loan_owed: string
   net_worth: string
   /** cash + credit_debt: cash after debt. Kept as it always was. */
   liquid: string
@@ -88,7 +112,8 @@ export function totalsFromBalances(
   let investmentsLiquid = 0
   let investmentsRetirement = 0
   let investmentsOther = 0
-  let creditDebt = 0
+  let creditCardBalance = 0
+  let loanBalance = 0
   for (const { type, balance } of items) {
     if (balance === null) continue
     const cents = moneyToCents(balance)
@@ -109,7 +134,8 @@ export function totalsFromBalances(
         }
         break
       case 'credit_debt':
-        creditDebt += cents
+        if (debtClassForAccountType(type) === 'loan') loanBalance += cents
+        else creditCardBalance += cents
         break
       default:
         break
@@ -118,6 +144,7 @@ export function totalsFromBalances(
   // The total is the sum of its parts, so they can never disagree.
   const investments =
     investmentsLiquid + investmentsRetirement + investmentsOther
+  const creditDebt = creditCardBalance + loanBalance
   const totalAssets = cash + investments
   return {
     cash: centsToMoneyString(cash),
@@ -128,6 +155,9 @@ export function totalsFromBalances(
     liquid_assets: centsToMoneyString(cash + investmentsLiquid),
     total_assets: centsToMoneyString(totalAssets),
     credit_debt: centsToMoneyString(creditDebt),
+    // Owed is the stored balance with its sign flipped (0 - x never gives -0).
+    credit_card_owed: centsToMoneyString(0 - creditCardBalance),
+    loan_owed: centsToMoneyString(0 - loanBalance),
     net_worth: centsToMoneyString(totalAssets + creditDebt),
     liquid: centsToMoneyString(cash + creditDebt),
   }

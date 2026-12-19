@@ -9,7 +9,12 @@ import {
   CardTitle,
 } from '@/components/ui/card.tsx'
 import { Skeleton } from '@/components/ui/skeleton.tsx'
-import { formatDate, formatMoney, isZeroMoney } from '@/lib/money.ts'
+import {
+  formatDate,
+  formatMoney,
+  isNegativeMoney,
+  isZeroMoney,
+} from '@/lib/money.ts'
 import { ErrorDetail } from './ErrorDetail.tsx'
 import { errorMessage } from './errorMessage.ts'
 
@@ -42,6 +47,15 @@ function Row({
       </dd>
     </div>
   )
+}
+
+/** What the credit card row says under its name: the date, or that there are none. */
+function cardHint(data: NetWorth): string {
+  if (data.credit_card_as_of === null) return 'No credit cards'
+  const asOf = `Current balance as of ${formatDate(data.credit_card_as_of)}`
+  return isNegativeMoney(data.credit_card_owed)
+    ? `You have a net credit. ${asOf}`
+    : asOf
 }
 
 function Loaded({ data }: { data: NetWorth }) {
@@ -136,10 +150,21 @@ function Loaded({ data }: { data: NetWorth }) {
             Debt and liquidity
           </h3>
           <Row
-            label="Credit debt"
-            hint="Credit cards and loans"
-            value={data.credit_debt}
+            label={
+              isNegativeMoney(data.credit_card_owed)
+                ? 'Credit card balance (overpaid)'
+                : 'Credit card balance owed'
+            }
+            hint={cardHint(data)}
+            value={data.credit_card_owed}
           />
+          {!isZeroMoney(data.loan_owed) && (
+            <Row
+              label="Loans owed"
+              hint="Mortgage, car, student and other loans"
+              value={data.loan_owed}
+            />
+          )}
           <Row
             label="Cash after debt"
             hint="Cash minus credit debt"

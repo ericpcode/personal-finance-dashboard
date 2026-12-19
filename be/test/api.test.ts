@@ -154,6 +154,8 @@ describe('GET /api/net-worth', () => {
       'liquid_assets',
       'total_assets',
       'credit_debt',
+      'credit_card_owed',
+      'loan_owed',
       'net_worth',
       'liquid',
     ]) {
