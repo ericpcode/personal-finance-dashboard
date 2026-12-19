@@ -90,3 +90,38 @@ describe('net worth history schema: credit card and loan fields', () => {
     expect(parsed.points[0]).not.toHaveProperty('credit_card_as_of')
   })
 })
+
+describe('net worth schema: per-account card fields', () => {
+  const card = netWorthFixture.accounts[1]!
+  const parse = (over: Record<string, unknown>) =>
+    netWorthSchema.safeParse({
+      ...netWorthFixture,
+      accounts: [{ ...card, ...over }],
+    }).success
+
+  it('accepts the fixture and a null due date', () => {
+    expect(parse({})).toBe(true)
+    expect(parse({ next_due_date: null, days_until_due: null })).toBe(true)
+    expect(parse({ owed: '-5.00' })).toBe(true)
+  })
+
+  it.each(['owed', 'next_due_date', 'days_until_due'])(
+    'requires %s on every account',
+    (field) => {
+      const row: Record<string, unknown> = { ...card }
+      delete row[field]
+      expect(
+        netWorthSchema.safeParse({ ...netWorthFixture, accounts: [row] })
+          .success,
+      ).toBe(false)
+    },
+  )
+
+  it('rejects a malformed date or a bad days count', () => {
+    expect(parse({ next_due_date: '06/18/2026' })).toBe(false)
+    expect(parse({ days_until_due: -1 })).toBe(false)
+    expect(parse({ days_until_due: 1.5 })).toBe(false)
+    expect(parse({ days_until_due: '3' })).toBe(false)
+    expect(parse({ owed: 250 })).toBe(false)
+  })
+})

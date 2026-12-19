@@ -232,7 +232,10 @@ Names and ids only: no counts, amounts, or rule patterns. `parent_id` is `null` 
       "as_of": "2026-06-15",
       "holdings_value": "1610.00",
       "bucket": "investments",
-      "stale": false
+      "stale": false,
+      "owed": null,
+      "next_due_date": null,
+      "days_until_due": null
     }
   ]
 }
@@ -247,6 +250,14 @@ Names and ids only: no counts, amounts, or rule patterns. `parent_id` is `null` 
 - `credit_card_owed + loan_owed = -credit_debt`, and `net_worth = total_assets + credit_debt`, to the cent, for the totals and for every history point.
 - `credit_card_as_of`: the newest snapshot **date** among the counted credit cards (snapshots keep no time of day), or `null` if there are none. If one card was last updated earlier, it is marked `stale` in `accounts`.
 - `liquid` is **unchanged**: `cash + credit_debt`, cash after all debt, loans included.
+
+**Per-account debt and due fields.** Each row in `accounts` also has:
+
+- `owed`: on `credit` and `loan` rows, minus the balance as an exact-cents string. **Negative for an overpaid card (not clamped)**; the web app labels it a credit. `null` for every other type.
+- `next_due_date` (`YYYY-MM-DD`) and `days_until_due` (whole days, `0` = due today): the next payment due date, from the owner-entered due day of the month, worked out in `APP_TIMEZONE`. A day past the end of a month is moved to its last day. Both are `null` unless **all** of these hold: the account is an open (active) credit card, it owes a balance (`owed` above zero), a due day is set, and the request is for today (no `date`, or `date` equal to today). A past `?date=` always gives `null`, because a due day is a current setting, not history. The due day itself is never returned.
+- All three are required in the response and in the web app's schema (`null` is allowed, missing is not), so the api and web must be deployed together.
+
+The database needs the `payment_due_day` column before this api runs: apply the migration first (see `docs/DATABASE.md`).
 
 `credit_card_owed` and `loan_owed` are also on every `/api/net-worth/history` point. **These fields are required in the response and in the web app's schema, so the api and web must be deployed together** (an older web build rejects nothing it already knows, but a newer web build rejects an older api that lacks them).
 
