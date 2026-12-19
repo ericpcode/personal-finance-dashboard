@@ -52,6 +52,12 @@
       "Bash(rclone:*)",
       "Bash(npm --prefix be run account:due-day:*)",
       "Bash(npm run account:due-day:*)",
+      "Bash(npm --prefix be run import:csv:*)",
+      "Bash(npm run import:csv:*)",
+      "Bash(npx tsx scripts/importCsv.ts:*)",
+      "Bash(tsx scripts/importCsv.ts:*)",
+      "Read(~/Downloads/**)",
+      "Read(**/*.csv)",
       "Bash(npx tsx scripts/accountDueDay.ts:*)",
       "Bash(tsx scripts/accountDueDay.ts:*)"
     ]

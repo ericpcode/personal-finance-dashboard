@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "transactions_account_id_dedupe_key_csv_unique" ON "transactions" USING btree ("account_id","dedupe_key") WHERE "transactions"."source" = 'csv';

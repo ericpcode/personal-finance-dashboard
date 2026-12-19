@@ -64,6 +64,13 @@
       "when": 1797648368605,
       "tag": "0008_aromatic_proudstar",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797655014447,
+      "tag": "0009_tough_talon",
+      "breakpoints": true
     }
   ]
 }
