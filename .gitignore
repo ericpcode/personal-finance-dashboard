@@ -170,3 +170,9 @@ deploy/docker-compose.override.yml
 rclone.conf
 *.rclone.conf
 .rclone.conf
+
+# Bank CSV exports hold real transactions (docs/IMPORT.md). Never commit one.
+*.csv
+/imports/
+/be/imports/
+/fe/imports/

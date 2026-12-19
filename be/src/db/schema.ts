@@ -286,6 +286,11 @@ export const transactions = pgTable(
       .where(sql`${t.externalId} is not null`),
     index('transactions_account_id_date_idx').on(t.accountId, t.date),
     index('transactions_dedupe_key_idx').on(t.dedupeKey),
+    // A CSV import can never insert the same row twice for an account. Partial
+    // on source = 'csv', so existing Plaid rows (null dedupe key) never matter.
+    uniqueIndex('transactions_account_id_dedupe_key_csv_unique')
+      .on(t.accountId, t.dedupeKey)
+      .where(sql`${t.source} = 'csv'`),
     index('transactions_transfer_pair_id_idx').on(t.transferPairId),
     check(
       'transactions_category_source_matches_category',
