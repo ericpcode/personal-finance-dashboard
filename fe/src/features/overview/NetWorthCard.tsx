@@ -1,5 +1,5 @@
 import { useNetWorth } from '@/api/queries.ts'
-import type { NetWorth } from '@/api/schemas.ts'
+import type { NetWorth, NetWorthAccount } from '@/api/schemas.ts'
 import { Button } from '@/components/ui/button.tsx'
 import {
   Card,
@@ -58,7 +58,60 @@ function cardHint(data: NetWorth): string {
     : asOf
 }
 
+/** Due within this many days (or today) gets the "soon" style. */
+const DUE_SOON_DAYS = 7
+
+function dueText(account: NetWorthAccount): string {
+  if (account.next_due_date === null || account.days_until_due === null) {
+    return ''
+  }
+  const date = formatDate(account.next_due_date)
+  const days = account.days_until_due
+  if (days === 0) return `Due today, ${date}`
+  return `Due ${date} (in ${days} ${days === 1 ? 'day' : 'days'})`
+}
+
+/** One credit card: where it is, what is owed, and when the payment is due. */
+function CardItem({ account }: { account: NetWorthAccount }) {
+  const owed = account.owed ?? '0.00'
+  const credit = isNegativeMoney(owed)
+  const due = dueText(account)
+  const soon =
+    account.days_until_due !== null && account.days_until_due <= DUE_SOON_DAYS
+  return (
+    <li className="flex items-baseline justify-between gap-4 py-2 pl-4 text-sm">
+      <div>
+        <p className="text-muted-foreground">{account.name}</p>
+        <p className="text-xs text-muted-foreground">
+          {account.institution}
+          {account.last4 ? ` ••${account.last4}` : ''}
+        </p>
+        {due ? (
+          <p
+            className={`text-xs ${soon ? 'font-semibold text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}
+            data-due-soon={soon ? 'true' : undefined}
+          >
+            {soon && <span aria-hidden="true">! </span>}
+            {due}
+          </p>
+        ) : (
+          // Only a card that owes something and has no day set gets the hint.
+          !isZeroMoney(owed) &&
+          !credit && (
+            <p className="text-xs text-muted-foreground">No due date set</p>
+          )
+        )}
+      </div>
+      <p className="money text-right">
+        {formatMoney(owed)}
+        {credit && <span className="text-xs"> credit</span>}
+      </p>
+    </li>
+  )
+}
+
 function Loaded({ data }: { data: NetWorth }) {
+  const cards = data.accounts.filter((a) => a.type === 'credit')
   const stale = data.accounts.some((account) => account.stale)
   return (
     <>
@@ -158,6 +211,13 @@ function Loaded({ data }: { data: NetWorth }) {
             hint={cardHint(data)}
             value={data.credit_card_owed}
           />
+          {cards.length > 0 && (
+            <ul aria-label="Credit cards" className="divide-y">
+              {cards.map((account) => (
+                <CardItem key={account.id} account={account} />
+              ))}
+            </ul>
+          )}
           {!isZeroMoney(data.loan_owed) && (
             <Row
               label="Loans owed"

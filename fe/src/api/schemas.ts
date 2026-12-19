@@ -77,6 +77,11 @@ export const netWorthAccountSchema = z.object({
   holdings_value: money.nullable(),
   bucket,
   stale: z.boolean(),
+  /** Owed on a credit or loan account: negative = overpaid. Null for others. */
+  owed: money.nullable(),
+  /** Next payment due date; null unless an open card owes a balance and has a due day. */
+  next_due_date: isoDate.nullable(),
+  days_until_due: z.number().int().nonnegative().nullable(),
 })
 
 /** The split shared by the net worth card and each history point. */
@@ -195,6 +200,7 @@ export type AccountsResponse = z.infer<typeof accountsResponseSchema>
 export type CategoriesResponse = z.infer<typeof categoriesResponseSchema>
 export type Category = z.infer<typeof categorySchema>
 export type NetWorth = z.infer<typeof netWorthSchema>
+export type NetWorthAccount = z.infer<typeof netWorthAccountSchema>
 export type NetWorthHistory = z.infer<typeof netWorthHistorySchema>
 export type MonthlySummary = z.infer<typeof monthlySummarySchema>
 export type SpendingByCategory = z.infer<typeof spendingSchema>

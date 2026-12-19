@@ -1,0 +1,2 @@
+ALTER TABLE "accounts" ADD COLUMN "payment_due_day" smallint;--> statement-breakpoint
+ALTER TABLE "accounts" ADD CONSTRAINT "accounts_payment_due_day_valid" CHECK ("accounts"."payment_due_day" is null or "accounts"."payment_due_day" between 1 and 31);

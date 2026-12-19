@@ -46,6 +46,7 @@ import {
   date,
   index,
   integer,
+  smallint,
   numeric,
   pgEnum,
   pgTable,
@@ -176,6 +177,13 @@ export const accounts = pgTable(
      * name everywhere (see db/queries/accountName.ts). Null means "use name".
      */
     nickname: text('nickname'),
+    /**
+     * Day of the month (1-31) a credit card payment is due, entered by the
+     * owner with `npm run account:due-day`. Null means not set. The sync NEVER
+     * writes or clears it. 29 to 31 are clamped to short months when the next
+     * due date is worked out (finance/dueDate.ts).
+     */
+    paymentDueDay: smallint('payment_due_day'),
     type: accountType('type').notNull(),
     /** Last four digits only. Never store a full account number. */
     last4: varchar('last4', { length: 4 }),
@@ -198,6 +206,10 @@ export const accounts = pgTable(
     check(
       'accounts_nickname_valid',
       sql`${t.nickname} is null or (${t.nickname} ~ '[^[:space:]]' and char_length(${t.nickname}) <= 60)`,
+    ),
+    check(
+      'accounts_payment_due_day_valid',
+      sql`${t.paymentDueDay} is null or ${t.paymentDueDay} between 1 and 31`,
     ),
   ],
 )

@@ -49,7 +49,11 @@
       "Edit(**/rclone.conf)",
       "Read(**/*.rclone.conf)",
       "Edit(**/*.rclone.conf)",
-      "Bash(rclone:*)"
+      "Bash(rclone:*)",
+      "Bash(npm --prefix be run account:due-day:*)",
+      "Bash(npm run account:due-day:*)",
+      "Bash(npx tsx scripts/accountDueDay.ts:*)",
+      "Bash(tsx scripts/accountDueDay.ts:*)"
     ]
   }
 }

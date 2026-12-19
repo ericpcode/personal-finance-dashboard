@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { daysBetween } from '../../config/time.js'
+import { nextDueDate } from '../../finance/dueDate.js'
+import { centsToMoneyString, moneyToCents } from '../../finance/money.js'
 import {
   bucketForAccountType,
   debtClassForAccountType,
@@ -19,12 +21,30 @@ type BreakdownRow = {
   balance: string
   as_of: string
   holdings_value: string | null
+  is_active: boolean
+  payment_due_day: number | null
 }
 
-export interface NetWorthAccount extends BreakdownRow {
+export interface NetWorthAccount extends Omit<
+  BreakdownRow,
+  'is_active' | 'payment_due_day'
+> {
   bucket: NetWorthBucket
   /** True if this balance is older than the newest one counted. */
   stale: boolean
+  /**
+   * What is owed on a credit or loan account: the balance with its sign
+   * flipped, exact cents. Negative means overpaid (not clamped). Null for
+   * every other type.
+   */
+  owed: string | null
+  /**
+   * Next payment due date (YYYY-MM-DD) and whole days until it (0 = today).
+   * Null unless this is today's view of an active credit card that owes a
+   * balance and has a due day set. The due day itself is never returned.
+   */
+  next_due_date: string | null
+  days_until_due: number | null
 }
 
 export interface NetWorth extends NetWorthTotals {
@@ -48,12 +68,21 @@ export interface NetWorth extends NetWorthTotals {
  */
 export async function getNetWorth(
   db: Db,
-  options: { date: string },
+  options: {
+    date: string
+    /**
+     * Today in the app time zone, from the caller's clock. Due dates are
+     * worked out only when `date` is today: a due day is a current setting,
+     * not history.
+     */
+    today: string
+  },
 ): Promise<NetWorth> {
   const result = await rows<BreakdownRow>(
     db,
     sql`
       select a.id, ${accountDisplayName} as name, i.name as institution, a.type::text as type, a.last4,
+             a.is_active, a.payment_due_day::int as payment_due_day,
              s.balance::text as balance, s.date::text as as_of,
              h.value::text as holdings_value
       from accounts a
@@ -97,11 +126,34 @@ export async function getNetWorth(
     ...totalsFromBalances(result),
     as_of: asOf,
     credit_card_as_of: cardAsOf,
-    accounts: result.map((r) => ({
-      ...r,
-      bucket: bucketForAccountType(r.type),
-      stale: asOf !== null && r.as_of < asOf,
-    })),
+    accounts: result.map((r) => accountRow(r, asOf, options)),
+  }
+}
+
+function accountRow(
+  r: BreakdownRow,
+  asOf: string | null,
+  options: { date: string; today: string },
+): NetWorthAccount {
+  const { is_active: isActive, payment_due_day: dueDay, ...shown } = r
+  const isDebt = debtClassForAccountType(r.type) !== null
+  const owedCents = isDebt ? 0 - moneyToCents(r.balance) : null
+  const due =
+    debtClassForAccountType(r.type) === 'credit_card' &&
+    isActive &&
+    dueDay !== null &&
+    owedCents !== null &&
+    owedCents > 0 &&
+    options.date === options.today
+      ? nextDueDate(options.today, dueDay)
+      : null
+  return {
+    ...shown,
+    bucket: bucketForAccountType(r.type),
+    stale: asOf !== null && r.as_of < asOf,
+    owed: owedCents === null ? null : centsToMoneyString(owedCents),
+    next_due_date: due?.date ?? null,
+    days_until_due: due?.days_until ?? null,
   }
 }
 

@@ -278,4 +278,171 @@ describe('NetWorthCard', () => {
       'Could not reach the server',
     )
   })
+
+  describe('per-card rows', () => {
+    const baseCard = netWorthFixture.accounts[1]!
+    const withCards = (...cards: Partial<typeof baseCard>[]) => ({
+      ...netWorthFixture,
+      accounts: [
+        netWorthFixture.accounts[0]!,
+        ...cards.map((c, i) => ({ ...baseCard, id: `fake-card-${i}`, ...c })),
+      ],
+    })
+    const cardList = () =>
+      within(card()).getByRole('list', { name: 'Credit cards' })
+    const item = (name: string) =>
+      within(cardList()).getByText(name).closest('li')!
+
+    it('shows the name, institution, last four, amount owed and due date', async () => {
+      mockFetch(() => jsonResponse(netWorthFixture))
+      renderApp({ token: TOKEN })
+      await screen.findByText('$3,100.00')
+      const li = item('Test Card')
+      expect(li.textContent).toContain('Test Card Co ••1111')
+      expect(li.textContent).toContain('$250.00')
+      expect(li.textContent).toContain('Due Jun 18, 2026 (in 3 days)')
+    })
+
+    it('styles a card due within 7 days, and one due today, differently from later ones', async () => {
+      mockFetch(() =>
+        jsonResponse(
+          withCards(
+            {
+              name: 'Card Today',
+              next_due_date: '2026-06-15',
+              days_until_due: 0,
+            },
+            {
+              name: 'Card Week',
+              next_due_date: '2026-06-22',
+              days_until_due: 7,
+            },
+            {
+              name: 'Card Later',
+              next_due_date: '2026-06-23',
+              days_until_due: 8,
+            },
+            {
+              name: 'Card Tomorrow',
+              next_due_date: '2026-06-16',
+              days_until_due: 1,
+            },
+          ),
+        ),
+      )
+      renderApp({ token: TOKEN })
+      await screen.findByText('$3,100.00')
+      expect(item('Card Today').textContent).toContain(
+        'Due today, Jun 15, 2026',
+      )
+      expect(
+        item('Card Today').querySelector('[data-due-soon="true"]'),
+      ).not.toBeNull()
+      expect(
+        item('Card Week').querySelector('[data-due-soon="true"]'),
+      ).not.toBeNull()
+      expect(item('Card Tomorrow').textContent).toContain('(in 1 day)')
+      expect(
+        item('Card Tomorrow').querySelector('[data-due-soon="true"]'),
+      ).not.toBeNull()
+      expect(
+        item('Card Later').querySelector('[data-due-soon="true"]'),
+      ).toBeNull()
+      expect(item('Card Later').textContent).toContain(
+        'Due Jun 23, 2026 (in 8 days)',
+      )
+    })
+
+    it('shows a quiet hint, not an error, when no due day is set', async () => {
+      mockFetch(() =>
+        jsonResponse(
+          withCards({
+            name: 'Card Unset',
+            next_due_date: null,
+            days_until_due: null,
+          }),
+        ),
+      )
+      renderApp({ token: TOKEN })
+      await screen.findByText('$3,100.00')
+      expect(item('Card Unset').textContent).toContain('No due date set')
+      expect(within(card()).queryByRole('alert')).toBeNull()
+    })
+
+    it('shows no due date and no hint on a zero-balance card', async () => {
+      mockFetch(() =>
+        jsonResponse(
+          withCards({
+            name: 'Card Zero',
+            owed: '0.00',
+            balance: '0.00',
+            next_due_date: null,
+            days_until_due: null,
+          }),
+        ),
+      )
+      renderApp({ token: TOKEN })
+      await screen.findByText('$3,100.00')
+      const text = item('Card Zero').textContent ?? ''
+      expect(text).toContain('$0.00')
+      expect(text).not.toMatch(/due/i)
+      expect(item('Card Zero').querySelector('[data-due-soon]')).toBeNull()
+    })
+
+    it('labels an overpaid card as a credit, with no due date', async () => {
+      mockFetch(() =>
+        jsonResponse(
+          withCards({
+            name: 'Card Over',
+            owed: '-5.00',
+            balance: '5.00',
+            next_due_date: null,
+            days_until_due: null,
+          }),
+        ),
+      )
+      renderApp({ token: TOKEN })
+      await screen.findByText('$3,100.00')
+      const text = item('Card Over').textContent ?? ''
+      expect(text).toContain('-$5.00')
+      expect(text).toContain('credit')
+      expect(text).not.toMatch(/due/i)
+    })
+
+    it('lists only credit cards, not loans or other accounts', async () => {
+      mockFetch(() =>
+        jsonResponse(
+          withCards(
+            { name: 'Real Card' },
+            {
+              name: 'Acme Loan',
+              type: 'loan',
+              owed: '900.00',
+              next_due_date: null,
+              days_until_due: null,
+            },
+          ),
+        ),
+      )
+      renderApp({ token: TOKEN })
+      await screen.findByText('$3,100.00')
+      expect(within(cardList()).getByText('Real Card')).toBeVisible()
+      expect(within(cardList()).queryByText('Acme Loan')).toBeNull()
+      expect(within(cardList()).queryByText('Test Checking')).toBeNull()
+    })
+
+    it('shows no list when there are no cards', async () => {
+      mockFetch(() =>
+        jsonResponse({
+          ...netWorthFixture,
+          accounts: [netWorthFixture.accounts[0]!],
+        }),
+      )
+      renderApp({ token: TOKEN })
+      await screen.findByText('$3,100.00')
+      expect(
+        within(card()).queryByRole('list', { name: 'Credit cards' }),
+      ).toBeNull()
+    })
+  })
 })

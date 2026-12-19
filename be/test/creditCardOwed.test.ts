@@ -78,7 +78,7 @@ const cents = (v: string): bigint => BigInt(v.replace('.', ''))
 
 describe('getNetWorth: credit cards and loans', () => {
   it('sums the current card balances as an amount owed', async () => {
-    const nw = await getNetWorth(ctx.db, { date: LAST })
+    const nw = await getNetWorth(ctx.db, { date: LAST, today: '2026-06-15' })
     // 120.50 + 80.00 + 0.00 - 30.00 (overpaid); the closed card is not counted.
     expect(nw.credit_card_owed).toBe('170.50')
     expect(nw.loan_owed).toBe('5000.00')
@@ -86,7 +86,7 @@ describe('getNetWorth: credit cards and loans', () => {
   })
 
   it('keeps the invariants, in exact cents', async () => {
-    const nw = await getNetWorth(ctx.db, { date: LAST })
+    const nw = await getNetWorth(ctx.db, { date: LAST, today: '2026-06-15' })
     expect(cents(nw.credit_card_owed) + cents(nw.loan_owed)).toBe(
       -cents(nw.credit_debt),
     )
@@ -99,29 +99,32 @@ describe('getNetWorth: credit cards and loans', () => {
   })
 
   it('reports the newest card snapshot date as credit_card_as_of', async () => {
-    const nw = await getNetWorth(ctx.db, { date: LAST })
+    const nw = await getNetWorth(ctx.db, { date: LAST, today: '2026-06-15' })
     expect(nw.credit_card_as_of).toBe(LAST)
     // On the earlier day, only the older snapshots exist.
-    const before = await getNetWorth(ctx.db, { date: TWO_DAYS_BEFORE })
+    const before = await getNetWorth(ctx.db, {
+      date: TWO_DAYS_BEFORE,
+      today: TWO_DAYS_BEFORE,
+    })
     expect(before.credit_card_as_of).toBe(TWO_DAYS_BEFORE)
     expect(before.credit_card_owed).toBe('180.00') // 100.00 + 80.00
   })
 
   it('flags a card whose balance is older than the newest one', async () => {
-    const nw = await getNetWorth(ctx.db, { date: LAST })
+    const nw = await getNetWorth(ctx.db, { date: LAST, today: '2026-06-15' })
     const b = nw.accounts.find((a) => a.id === A.cardB)
     expect(b).toMatchObject({ stale: true, balance: '-80.00' })
   })
 
   it('leaves out a closed card once its last snapshot is past, but counts it before', async () => {
-    const early = await getNetWorth(ctx.db, { date: LONG_AGO })
+    const early = await getNetWorth(ctx.db, { date: LONG_AGO, today: LONG_AGO })
     expect(early.credit_card_owed).toBe('999.00')
-    const late = await getNetWorth(ctx.db, { date: LAST })
+    const late = await getNetWorth(ctx.db, { date: LAST, today: '2026-06-15' })
     expect(late.accounts.find((a) => a.id === A.cardClosed)).toBeUndefined()
   })
 
   it('a zero-balance card adds nothing and an overpaid card reduces what is owed', async () => {
-    const nw = await getNetWorth(ctx.db, { date: LAST })
+    const nw = await getNetWorth(ctx.db, { date: LAST, today: '2026-06-15' })
     expect(nw.accounts.find((a) => a.id === A.cardPaid)?.balance).toBe('0.00')
     expect(nw.accounts.find((a) => a.id === A.cardOver)?.balance).toBe('30.00')
   })
@@ -144,7 +147,7 @@ describe('getNetWorth: credit cards and loans', () => {
         date: LAST,
         balance: '30.00',
       })
-      const nw = await getNetWorth(own.db, { date: LAST })
+      const nw = await getNetWorth(own.db, { date: LAST, today: LAST })
       expect(nw.credit_card_owed).toBe('-30.00')
       expect(nw.credit_debt).toBe('30.00')
       expect(nw.net_worth).toBe('30.00')
@@ -179,7 +182,7 @@ describe('getNetWorth: credit cards and loans', () => {
         { accountId: A.checking, date: LAST, balance: '1.00' },
         { accountId: A.loan, date: LAST, balance: '-2.00' },
       ])
-      const nw = await getNetWorth(own.db, { date: LAST })
+      const nw = await getNetWorth(own.db, { date: LAST, today: LAST })
       expect(nw.as_of).toBe(LAST)
       expect(nw.credit_card_as_of).toBe(TWO_DAYS_BEFORE)
     } finally {
@@ -190,7 +193,7 @@ describe('getNetWorth: credit cards and loans', () => {
   it('with no cards: 0.00 owed and no as-of date', async () => {
     const own = await createThrowawayDb('nocards')
     try {
-      const nw = await getNetWorth(own.db, { date: LAST })
+      const nw = await getNetWorth(own.db, { date: LAST, today: LAST })
       expect(nw.credit_card_owed).toBe('0.00')
       expect(nw.loan_owed).toBe('0.00')
       expect(nw.credit_card_as_of).toBeNull()

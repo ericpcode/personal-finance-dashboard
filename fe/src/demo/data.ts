@@ -93,7 +93,17 @@ const ACCOUNTS = [
     type: 'credit',
     institution: 'Example Card Co',
     last4: '5555',
-    balance: -1250,
+    balance: -750,
+    bucket: 'credit_debt',
+  },
+  {
+    // A second card with no payment due day set, so the card shows both cases.
+    id: 'demo-card-2',
+    bankName: 'Demo Rewards Card',
+    type: 'credit',
+    institution: 'Sample Credit Union',
+    last4: '8888',
+    balance: -500,
     bucket: 'credit_debt',
   },
   {
@@ -148,10 +158,13 @@ const LONG_DESCRIPTION =
   'CODE ABCDEF123456 ONLINE PURCHASE ORDER 987654 FREE SHIPPING EXAMPLE ONLY'
 
 // cash 12500, investments 48000 (30000 liquid: brokerage and crypto, 18000
-// retirement, none other), credit_debt -4250.
+// retirement, none other), credit_debt -4250 (two cards 750 + 500, a loan 3000).
 const END = { cash: 12500, investments: 48000, debt: -4250 }
 // Retirement's share of the investments, so the parts always add up.
 const RETIREMENT_SHARE = 0.375
+// Days from "today" until the demo card's payment is due (the other card has
+// no due day set). Relative to the demo's own today, so it never goes stale.
+const DEMO_DUE_IN_DAYS: Record<string, number> = { 'demo-card': 4 }
 // The loan's share of the debt (3000 of 4250), so card + loan is the total.
 const LOAN_SHARE_NUMERATOR = 12
 const LOAN_SHARE_DENOMINATOR = 17
@@ -222,6 +235,12 @@ export function createDemoData(now: Date = new Date()) {
         a.id in DEMO_HOLDINGS_VALUE ? DEMO_HOLDINGS_VALUE[a.id] : null,
       bucket: a.bucket,
       stale: false,
+      owed: a.bucket === 'credit_debt' ? money(-a.balance) : null,
+      next_due_date:
+        a.id in DEMO_DUE_IN_DAYS
+          ? addDays(today, DEMO_DUE_IN_DAYS[a.id] ?? 0)
+          : null,
+      days_until_due: a.id in DEMO_DUE_IN_DAYS ? DEMO_DUE_IN_DAYS[a.id] : null,
     })),
   }
 

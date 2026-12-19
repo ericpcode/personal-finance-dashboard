@@ -37,7 +37,10 @@ afterAll(async () => {
 
 describe('getNetWorth with an "other" investment account', () => {
   it('counts it in investments and in no other part', async () => {
-    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-06-15',
+      today: '2026-06-15',
+    })
     expect(nw.investments_other).toBe('1234.56')
     expect(nw.investments_liquid).toBe(
       FAKE.netWorthOnLastDay.investments_liquid,
@@ -52,13 +55,19 @@ describe('getNetWorth with an "other" investment account', () => {
   })
 
   it('does not change the liquid headline or cash after debt', async () => {
-    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-06-15',
+      today: '2026-06-15',
+    })
     expect(nw.liquid_assets).toBe(FAKE.netWorthOnLastDay.liquid_assets)
     expect(nw.liquid).toBe(FAKE.netWorthOnLastDay.liquid)
   })
 
   it('lists the account in the investments bucket', async () => {
-    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-06-15',
+      today: '2026-06-15',
+    })
     expect(nw.accounts.find((a) => a.id === OTHER)).toMatchObject({
       type: 'investment_other',
       bucket: 'investments',

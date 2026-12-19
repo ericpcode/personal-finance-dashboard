@@ -25,7 +25,7 @@ Status: the schema, data loading, Plaid sync, classification, encrypted backups,
 | Table | Purpose |
 | --- | --- |
 | `institutions` | Banks and brokerages. `source` is `plaid` or `manual`. |
-| `accounts` | Checking, savings, credit, loan, brokerage, retirement, crypto, investment_other (HSA, 529, annuities, unrecognised investment subtypes), other. Stores only the last four digits. `plaid_account_id` is unique and nullable. `name` is the bank's name (the Plaid sync overwrites it); `nickname` is optional and yours (the sync never touches it). |
+| `accounts` | Checking, savings, credit, loan, brokerage, retirement, crypto, investment_other (HSA, 529, annuities, unrecognised investment subtypes), other. Stores only the last four digits. `plaid_account_id` is unique and nullable. `name` is the bank's name (the Plaid sync overwrites it); `nickname` is optional and yours (the sync never touches it). `payment_due_day` (1-31, nullable) is a credit card's payment due day of the month, set by you with `account:due-day` (the sync never touches it). |
 | `transactions` | Bank and card activity. Unique on `(account_id, external_id)` where set. Has `flow_type`, `transfer_pair_id`, `category_id`, `category_source` (`plaid` / `rule` / `manual`), `dedupe_key`, `pending`. |
 | `categories` | Category tree (`parent_id`). |
 | `category_rules` | User-defined rules, applied in ascending `priority`; first match wins. Match on description or merchant (`contains` / `equals` / `regex`), optional account and signed amount range, optional `flow_type` override. |
@@ -37,7 +37,7 @@ Status: the schema, data loading, Plaid sync, classification, encrypted backups,
 | `app_settings` | Small key/value settings. One key today: `jobs_active_runner` (`local` or `container`, enforced by a check constraint), which says which place may run the scheduled jobs. No row means `local`. See "Active runner" below. Nothing reads it except the jobs, and the AI chat's query functions must never read it. |
 | `job_runs` | One row per scheduled job (`sync_all`): first attempt, last attempt, last success, last exit code. Timestamps and a code only. Written best-effort by `sync:all`; read by `alerts:check-stale` (see [ALERTS.md](ALERTS.md)). The chat's query functions must never read it. |
 
-Database-level checks include: `last4` is exactly 4 digits; a `nickname` is null or has a visible character and is at most 60 characters; `category_id` and `category_source` are both set or both null; `transfer_pair_id` only on transfers; Plaid rows need `external_id` and CSV rows need `dedupe_key`; a rule's `min_amount <= max_amount`; trade fees are non-negative.
+Database-level checks include: `last4` is exactly 4 digits; a `nickname` is null or has a visible character and is at most 60 characters; `payment_due_day` is null or from 1 to 31; `category_id` and `category_source` are both set or both null; `transfer_pair_id` only on transfers; Plaid rows need `external_id` and CSV rows need `dedupe_key`; a rule's `min_amount <= max_amount`; trade fees are non-negative.
 
 One rule is enforced in code rather than by the database: `plaid_account_id` may only be set on accounts whose institution has `source = plaid`.
 
@@ -225,6 +225,32 @@ select count(*) as accounts_with_nickname from accounts where nickname is not nu
 ```
 
 The dashboard also shows the institution and the last four digits, so a nickname only needs to cover names that are still unclear. The change appears on the next page load; no sync is needed. After applying the migration that adds the column, step 1 should show `nickname` as null for every account.
+
+### Credit card payment due days (optional)
+
+The dashboard can show when each credit card payment is next due. You enter only a **day of the month** (1 to 31); no Plaid Liabilities call is made. Stored in `accounts.payment_due_day` (smallint, nullable, checked to be 1 to 31). The sync never writes or clears it. Only open credit cards that owe a balance show a due date; zero-balance, overpaid, closed, loan and other accounts never do.
+
+**Apply the migration first.** The migration that adds `payment_due_day` must be applied (`npm --prefix be run db:migrate`) **before the api container is rebuilt**, because the net-worth query selects the new column and fails without it. (Apply it from your own machine, as for every migration.)
+
+The next due date is worked out in `APP_TIMEZONE`: the due day of this month if it is today or later (today counts as due today), otherwise next month's. A day past the end of a month is moved to its last day (31 becomes the 30th in April, and the 28th or 29th in February).
+
+Find the card's id with the nickname query above (step 1; it prints ids and names only, no balances), then run, from `be/` on your own machine:
+
+```sh
+# Set the due day (1-31). The id is the account's UUID.
+npm run account:due-day -- 00000000-0000-4000-8000-000000000000 15
+
+# Clear it again.
+npm run account:due-day -- 00000000-0000-4000-8000-000000000000 clear
+```
+
+The id and day above are fake. The script refuses anything that is not a UUID followed by a plain whole number 1 to 31 or `clear`, and refuses an account that is not a credit card. It prints one fixed line (`Updated 1 account (due day set)`, `Updated 1 account (due day cleared)`, `No account matches that id`, `That account is not a credit card`) and never prints ids, names, amounts or the day. It exits 0 only when one account was updated. Never commit real ids or due days. Claude never runs it.
+
+To check how many cards have a day set, in the SQL Editor:
+
+```sql
+select count(*) as cards_with_due_day from accounts where payment_due_day is not null;
+```
 
 ### 10. Scheduled sync
 

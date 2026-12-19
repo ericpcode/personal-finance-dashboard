@@ -86,7 +86,10 @@ describe('listAccounts', () => {
 
 describe('getNetWorth', () => {
   it('maps accounts to buckets and totals them (investments use snapshots)', async () => {
-    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-06-15',
+      today: '2026-06-15',
+    })
     expect(nw).toMatchObject(FAKE.netWorthOnLastDay)
     expect(nw.as_of).toBe('2026-06-15')
     // Cash is in the investment accounts' balances once: brokerage cash is a
@@ -101,7 +104,10 @@ describe('getNetWorth', () => {
   })
 
   it('lists but never counts accounts of type other, and omits closed accounts today', async () => {
-    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-06-15',
+      today: '2026-06-15',
+    })
     expect(nw.accounts.find((a) => a.id === A.misc)).toMatchObject({
       bucket: 'excluded',
       balance: '250.00',
@@ -110,7 +116,10 @@ describe('getNetWorth', () => {
   })
 
   it('includes an inactive account on dates it was still reporting', async () => {
-    const nw = await getNetWorth(ctx.db, { date: '2026-05-31' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-05-31',
+      today: '2026-06-15',
+    })
     expect(nw.accounts.some((a) => a.id === A.closed)).toBe(true)
     // checking 5450.00 + savings 10000.00 + closed 100.00
     expect(nw.cash).toBe('15550.00')
@@ -118,7 +127,10 @@ describe('getNetWorth', () => {
 
   it('uses the latest snapshot on or before the date and flags stale ones', async () => {
     // Savings has no snapshots on May 10 to 12, so on May 11 it is from May 9.
-    const nw = await getNetWorth(ctx.db, { date: '2026-05-11' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-05-11',
+      today: '2026-06-15',
+    })
     expect(nw.as_of).toBe('2026-05-11')
     const savings = nw.accounts.find((a) => a.id === A.savings)
     expect(savings).toMatchObject({ as_of: '2026-05-09', stale: true })
@@ -129,14 +141,20 @@ describe('getNetWorth', () => {
   })
 
   it('returns zeros before any snapshot exists', async () => {
-    const nw = await getNetWorth(ctx.db, { date: '2026-01-01' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-01-01',
+      today: '2026-06-15',
+    })
     expect(nw.as_of).toBeNull()
     expect(nw.accounts).toEqual([])
     expect(nw).toMatchObject({ net_worth: '0.00', liquid: '0.00' })
   })
 
   it('returns money as strings with two decimals', async () => {
-    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-06-15',
+      today: '2026-06-15',
+    })
     for (const key of [
       'cash',
       'investments',
@@ -201,7 +219,10 @@ describe('getNetWorthHistory', () => {
       to: '2026-06-05',
     })
     for (const point of points) {
-      const nw = await getNetWorth(ctx.db, { date: point.date })
+      const nw = await getNetWorth(ctx.db, {
+        date: point.date,
+        today: '2026-06-15',
+      })
       expect(point).toMatchObject({
         cash: nw.cash,
         investments: nw.investments,

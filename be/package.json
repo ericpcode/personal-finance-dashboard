@@ -21,6 +21,7 @@
     "import:plaid-tokens": "tsx --env-file=.env scripts/importPlaidTokens.ts",
     "sync:plaid": "tsx --env-file=.env scripts/syncPlaid.ts",
     "classify:run": "tsx --env-file=.env scripts/classify.ts",
+    "account:due-day": "tsx --env-file=.env scripts/accountDueDay.ts",
     "sync:all": "tsx --env-file=.env scripts/syncAll.ts",
     "jobs:runner": "tsx --env-file=.env scripts/jobsRunner.ts",
     "alerts:test": "tsx --env-file=.env scripts/alertsTest.ts",

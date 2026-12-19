@@ -21,7 +21,7 @@ export function netWorthRouter({ db, timeZone, now }: RouteContext): Router {
 
   router.get('/net-worth', async (req, res) => {
     const q = parseQuery(netWorthQuery, req)
-    res.json(await getNetWorth(db, { date: q.date ?? today() }))
+    res.json(await getNetWorth(db, { date: q.date ?? today(), today: today() }))
   })
 
   router.get('/net-worth/history', async (req, res) => {

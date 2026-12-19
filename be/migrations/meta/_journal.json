@@ -57,6 +57,13 @@
       "when": 1797644107058,
       "tag": "0007_investment_other",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797648368605,
+      "tag": "0008_aromatic_proudstar",
+      "breakpoints": true
     }
   ]
 }

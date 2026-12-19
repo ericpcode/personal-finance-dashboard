@@ -436,6 +436,30 @@ describe('demo investment split', () => {
     }
   })
 
+  it('has two fake cards, one due soon and one with no due day, and the same debt', async () => {
+    const nw = await client.getNetWorth()
+    const cards = nw.accounts.filter((x) => x.type === 'credit')
+    expect(cards.map((c) => c.owed)).toEqual(['750.00', '500.00'])
+    expect(cards.map((c) => c.institution)).toEqual([
+      'Example Card Co',
+      'Sample Credit Union',
+    ])
+    expect(nw.credit_card_owed).toBe('1250.00')
+    expect(nw.credit_debt).toBe('-4250.00')
+    const [dated, undated] = cards
+    expect(dated?.days_until_due).toBe(4)
+    // The date is the demo's own today plus 4 days, never a fixed date.
+    expect(dated?.next_due_date).toBe(
+      new Date(Date.parse(`${nw.as_of}T00:00:00Z`) + 4 * 86_400_000)
+        .toISOString()
+        .slice(0, 10),
+    )
+    expect([undated?.next_due_date, undated?.days_until_due]).toEqual([
+      null,
+      null,
+    ])
+  })
+
   it('splits the debt into cards and loans, exactly, today and every day', async () => {
     const now = await client.getNetWorth()
     const history = await client.getNetWorthHistory()

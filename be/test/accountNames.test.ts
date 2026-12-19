@@ -103,7 +103,10 @@ describe('every query that returns an account name uses the display name', () =>
 
   it('net worth accounts', async () => {
     await setNickname(FAKE.account.card, 'Example Card')
-    const nw = await getNetWorth(ctx.db, { date: '2026-06-15' })
+    const nw = await getNetWorth(ctx.db, {
+      date: '2026-06-15',
+      today: '2026-06-15',
+    })
     const card = nw.accounts.find((a) => a.id === FAKE.account.card)
     expect(card?.name).toBe('Example Card')
   })
