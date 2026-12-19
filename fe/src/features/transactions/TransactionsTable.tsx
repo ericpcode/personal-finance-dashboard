@@ -5,7 +5,7 @@ import { TransactionRow } from './TransactionRow.tsx'
 type Transaction = TransactionsPage['items'][number]
 
 const HEAD =
-  'px-3 py-2 text-left text-xs font-medium tracking-wide text-muted-foreground uppercase'
+  'px-3 py-2 text-left text-xs font-medium tracking-wide text-muted-foreground uppercase md:sticky md:top-0 md:z-10 md:bg-background md:shadow-[inset_0_-1px_0_var(--border)]'
 
 /**
  * A real table with column headers. On phones the header row is visually
@@ -33,7 +33,7 @@ export function TransactionsTable({
         role="rowgroup"
         className="sr-only md:not-sr-only md:table-header-group"
       >
-        <tr role="row" className="md:border-b">
+        <tr role="row">
           <th scope="col" role="columnheader" className={HEAD}>
             Date
           </th>

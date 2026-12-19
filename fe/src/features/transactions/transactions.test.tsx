@@ -550,3 +550,289 @@ describe('Transactions page: account labels', () => {
     ])
   })
 })
+
+describe('Transactions page: polish', () => {
+  const CODED = {
+    categories: [
+      { id: 'cat-care', name: 'PERSONAL_CARE', parent_id: null },
+      {
+        id: 'cat-hair',
+        name: 'PERSONAL_CARE_HAIR_AND_BEAUTY',
+        parent_id: 'cat-care',
+      },
+      { id: 'cat-in', name: 'TRANSFER_IN', parent_id: null },
+      { id: 'cat-plain', name: 'Dining', parent_id: null },
+    ],
+  }
+  const codedApi = (items: Txn[]) =>
+    mockFetch((url) => {
+      const path = url.split('?')[0]
+      if (path === '/api/accounts') return jsonResponse(ACCOUNTS)
+      if (path === '/api/categories') return jsonResponse(CODED)
+      if (path === '/api/transactions') return page(items)
+      return jsonResponse({}, 404)
+    })
+  const rowOf = async (text: string) =>
+    (await screen.findAllByRole('row')).find((r) =>
+      r.textContent?.includes(text),
+    )!
+
+  it('shows a Plaid code as readable text in a pill, and a readable name as is', async () => {
+    codedApi([
+      txn(1, {
+        category_id: 'cat-hair',
+        category_name: 'PERSONAL_CARE_HAIR_AND_BEAUTY',
+      }),
+      txn(2, { category_id: 'cat-plain', category_name: 'Dining' }),
+    ])
+    open()
+    const r1 = await rowOf('FAKE SHOP 1')
+    const pill = within(r1).getByText('Personal care · Hair and beauty')
+    expect(pill.className).toContain('rounded-md')
+    expect(pill.className).not.toContain('rounded-full')
+    expect(pill.className).toContain('bg-muted')
+    // One line where it fits, never a tall oval; the full text is on hover.
+    expect(pill.className).toContain('whitespace-nowrap')
+    expect(pill.className).toContain('truncate')
+    expect(pill.className).toContain('md:max-w-64')
+    expect(pill).toHaveAttribute('title', 'Personal care · Hair and beauty')
+    expect(r1.textContent).not.toContain('PERSONAL_CARE')
+    expect(within(await rowOf('FAKE SHOP 2')).getByText('Dining')).toBeVisible()
+  })
+
+  it('shows Uncategorized quietly, and no pill', async () => {
+    codedApi([txn(1, { category_id: null, category_name: null })])
+    open()
+    const el = within(await rowOf('FAKE SHOP 1')).getByText('Uncategorized')
+    expect(el.className).toContain('italic')
+    expect(el.className).not.toContain('rounded-md')
+  })
+
+  it('amount text and color: out, in, pending, refund and transfer', async () => {
+    codedApi([
+      txn(1, { amount: '-12.50' }),
+      txn(2, {
+        amount: '2000.00',
+        flow_type: 'income',
+        description: 'FAKE PAYCHECK',
+      }),
+      txn(3, { amount: '-6.00', pending: true, description: 'FAKE PENDING' }),
+      txn(4, { amount: '9.00', description: 'FAKE REFUND' }),
+      txn(5, {
+        amount: '500.00',
+        flow_type: 'transfer',
+        category_id: null,
+        category_name: null,
+        description: 'FAKE TRANSFER IN',
+      }),
+    ])
+    open()
+    const amountCell = async (text: string) =>
+      (await rowOf(text)).querySelector('td[data-tone]') as HTMLElement
+    const out = await amountCell('FAKE SHOP 1')
+    expect(out.textContent).toBe('-$12.50')
+    expect(out.className).toContain('text-foreground')
+    expect(out.className).toContain('money')
+    expect(out.className).toContain('text-right')
+
+    const inflow = await amountCell('FAKE PAYCHECK')
+    expect(inflow.textContent).toBe('+$2,000.00')
+    expect(inflow.className).toContain('text-positive')
+
+    const refund = await amountCell('FAKE REFUND')
+    expect(refund.textContent).toBe('+$9.00')
+    expect(refund.className).toContain('text-positive')
+
+    const pending = await amountCell('FAKE PENDING')
+    expect(pending.textContent).toBe('-$6.00')
+    expect(pending.className).toContain('text-muted-foreground')
+
+    const transfer = await amountCell('FAKE TRANSFER IN')
+    expect(transfer.textContent).toBe('+$500.00')
+    expect(transfer.className).toContain('text-muted-foreground')
+    expect(transfer.className).not.toContain('text-positive')
+  })
+
+  it('no hardcoded colors in the row: only theme tokens', async () => {
+    codedApi([txn(1), txn(2, { pending: true }), txn(3, { amount: '9.00' })])
+    open()
+    await screen.findAllByRole('row')
+    const html = screen.getByRole('table').outerHTML
+    expect(html).not.toMatch(
+      /#[0-9a-f]{3,8}\b|rgb\(|text-(green|red|amber|emerald)-/i,
+    )
+  })
+
+  it('pending rows are slightly dimmer, and the badges stay legible words', async () => {
+    codedApi([
+      txn(1, { pending: true }),
+      txn(2),
+      txn(3, { amount: '9.00', description: 'FAKE REFUND' }),
+    ])
+    open()
+    const pending = await rowOf('FAKE SHOP 1')
+    const normal = await rowOf('FAKE SHOP 2')
+    expect(pending.querySelector('th')!.className).toContain(
+      'text-foreground/80',
+    )
+    expect(normal.querySelector('th')!.className).not.toContain('/80')
+    const tag = within(pending).getByText('Pending')
+    expect(tag.className).toContain('bg-muted')
+    expect(tag.className).toContain('text-foreground')
+    const refund = within(await rowOf('FAKE REFUND')).getByText('Refund')
+    expect(refund.className).toContain('text-positive')
+  })
+
+  it('every row has the same weight: pending, refund and transfer differ only in color', async () => {
+    codedApi([
+      txn(1),
+      txn(2, { pending: true }),
+      txn(3, { amount: '9.00', description: 'FAKE REFUND' }),
+      txn(4, {
+        amount: '-500.00',
+        flow_type: 'transfer',
+        category_id: null,
+        category_name: null,
+        description: 'FAKE TRANSFER',
+      }),
+      txn(5, {
+        amount: '2000.00',
+        flow_type: 'income',
+        description: 'FAKE PAYCHECK',
+      }),
+    ])
+    open()
+    const rows = (await screen.findAllByRole('row')).slice(1)
+    expect(rows).toHaveLength(5)
+    const weights = (cls: string) =>
+      cls
+        .split(' ')
+        .filter((c) => /^(md:)?font-/.test(c))
+        .sort()
+        .join(' ')
+    const descriptions = rows.map((r) =>
+      weights(r.querySelector('th')!.className),
+    )
+    const amounts = rows.map((r) =>
+      weights(r.querySelector('td[data-tone]')!.className),
+    )
+    expect(new Set(descriptions)).toEqual(new Set(['font-medium']))
+    expect(new Set(amounts)).toEqual(new Set(['font-medium']))
+    // Dimming is by color only: no weight or opacity class on the row.
+    for (const r of rows) expect(r.className).not.toMatch(/font-|opacity-/)
+  })
+
+  it('gives the account and category columns room, so rows keep an even height', async () => {
+    codedApi([
+      txn(1, {
+        category_id: 'cat-hair',
+        category_name: 'PERSONAL_CARE_HAIR_AND_BEAUTY',
+      }),
+    ])
+    open()
+    const row = await rowOf('FAKE SHOP 1')
+    const cells = row.querySelectorAll('td')
+    expect(cells[1]!.className).toContain('md:min-w-56') // account
+    expect(cells[2]!.className).toContain('md:min-w-52') // category
+    expect(row.querySelector('th')!.className).toContain('md:max-w-sm') // description
+  })
+
+  it('shows a long category on one line, with the whole text on hover', async () => {
+    const long = 'GENERAL_MERCHANDISE_OFFICE_AND_EDUCATION_SUPPLIES_EXAMPLE'
+    codedApi([txn(1, { category_id: 'cat-x', category_name: long })])
+    open()
+    const pill = within(await rowOf('FAKE SHOP 1')).getByTitle(
+      'General merchandise · Office and education supplies example',
+    )
+    expect(pill.className).toContain('whitespace-nowrap')
+    expect(pill.className).toContain('max-w-full')
+  })
+
+  it('splits the account over two lines, with the same text as before', async () => {
+    codedApi([txn(1)])
+    open()
+    const row = await rowOf('FAKE SHOP 1')
+    expect(
+      within(row).getByText('Test Bank, Test Checking').className,
+    ).toContain('block')
+    expect(within(row).getByText('••1111').className).toContain('text-xs')
+    expect(row.textContent).toContain('Test Bank, Test Checking ••1111')
+  })
+
+  it('the header is muted, small, uppercase and sticky only from the md breakpoint', async () => {
+    codedApi([txn(1)])
+    open()
+    const headers = await screen.findAllByRole('columnheader')
+    expect(headers.map((h) => h.textContent)).toEqual([
+      'Date',
+      'Description',
+      'Account',
+      'Category',
+      'Amount',
+    ])
+    for (const h of headers) {
+      expect(h.className).toContain('text-muted-foreground')
+      expect(h.className).toContain('uppercase')
+      expect(h.className).toContain('tracking-wide')
+      // Never sticky below md, where the header is screen-reader-only.
+      expect(
+        h.className
+          .split(' ')
+          .filter((c) => c.includes('sticky') || c.includes('top-0')),
+      ).toEqual(expect.arrayContaining(['md:sticky', 'md:top-0']))
+      expect(h.className.split(' ')).not.toContain('sticky')
+    }
+    const head = screen.getByRole('table').querySelector('thead')!
+    expect(head.className).toContain('sr-only')
+    expect(head.className).toContain('md:not-sr-only')
+    expect(screen.getByText('Transactions, newest first')).toBeInTheDocument()
+  })
+
+  it('the category filter shows readable labels but sends the same value', async () => {
+    const m = codedApi([txn(1)])
+    open()
+    await screen.findByRole('table')
+    const select = screen.getByLabelText('Category')
+    // Labels are readable, in the tree.
+    const group = within(select).getByRole('group', { name: 'Personal care' })
+    expect(
+      within(group).getByRole('option', { name: 'All Personal care' }),
+    ).toBeInTheDocument()
+    expect(
+      within(group).getByRole('option', {
+        name: 'Personal care · Hair and beauty',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(select).getByRole('option', { name: 'Transfer in' }),
+    ).toBeInTheDocument()
+    expect(
+      within(select).getByRole('option', { name: 'Dining' }),
+    ).toBeInTheDocument()
+    expect(within(select).queryByText(/PERSONAL_CARE/)).toBeNull()
+    // The option values are the ids, not the labels.
+    const values = within(select)
+      .getAllByRole('option')
+      .map((o) => (o as HTMLOptionElement).value)
+    expect(values).toEqual(
+      ['', 'uncategorized', 'cat-care', 'cat-hair', 'cat-in', 'cat-plain'].sort(
+        (a, b) => values.indexOf(a) - values.indexOf(b),
+      ),
+    )
+    expect(values).toEqual(
+      expect.arrayContaining(['cat-care', 'cat-hair', 'cat-in', 'cat-plain']),
+    )
+    // Choosing by label filters by the id.
+    await userEvent.selectOptions(select, 'Personal care · Hair and beauty')
+    await waitFor(() =>
+      expect(txnCalls(m).at(-1)?.category_id).toBe('cat-hair'),
+    )
+    await userEvent.selectOptions(select, 'All Personal care')
+    await waitFor(() =>
+      expect(txnCalls(m).at(-1)?.category_id).toBe('cat-care'),
+    )
+    await userEvent.selectOptions(select, 'cat-in')
+    await waitFor(() => expect(txnCalls(m).at(-1)?.category_id).toBe('cat-in'))
+    expect(select).toHaveValue('cat-in')
+  })
+})

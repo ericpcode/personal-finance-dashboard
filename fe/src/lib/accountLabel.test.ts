@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { accountLabel, hasMask, startsWithInstitution } from './accountLabel.ts'
+import {
+  accountLabel,
+  accountParts,
+  hasMask,
+  startsWithInstitution,
+} from './accountLabel.ts'
 
 const label = (
   name: string,
@@ -183,5 +188,53 @@ describe('the two helpers', () => {
   it('hasMask', () => {
     expect(hasMask('Name **1234', '1234')).toBe(true)
     expect(hasMask('Name 12345', '1234')).toBe(false)
+  })
+})
+
+describe('accountParts', () => {
+  it('splits the label into the name line and the mask line', () => {
+    expect(
+      accountParts({
+        institution: 'Test Bank',
+        name: 'Checking',
+        last4: '1111',
+      }),
+    ).toEqual({
+      primary: 'Test Bank, Checking',
+      mask: '••1111',
+    })
+  })
+
+  it('leaves the institution off when the name starts with it', () => {
+    expect(
+      accountParts({ institution: 'Acme', name: 'Acme Card', last4: '2222' }),
+    ).toEqual({
+      primary: 'Acme Card',
+      mask: '••2222',
+    })
+  })
+
+  it('leaves the mask off with no last four, or when the name has it', () => {
+    expect(
+      accountParts({ institution: 'Acme', name: 'Card', last4: null }).mask,
+    ).toBe('')
+    expect(
+      accountParts({ institution: 'Acme', name: 'Card 3333', last4: '3333' })
+        .mask,
+    ).toBe('')
+  })
+
+  it('the two lines joined by a space are the same text as accountLabel', () => {
+    const cases = [
+      { institution: 'Test Bank', name: 'Checking', last4: '1111' },
+      { institution: 'Acme', name: 'Acme Card', last4: '2222' },
+      { institution: null, name: 'Card', last4: '4444' },
+      { institution: 'Acme', name: 'Card 3333', last4: '3333' },
+      { institution: undefined, name: 'Only name', last4: null },
+    ]
+    for (const c of cases) {
+      const { primary, mask } = accountParts(c)
+      expect([primary, mask].filter(Boolean).join(' ')).toBe(accountLabel(c))
+    }
   })
 })

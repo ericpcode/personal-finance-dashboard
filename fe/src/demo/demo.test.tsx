@@ -1,3 +1,5 @@
+import { amountDisplay } from '@/features/transactions/amountDisplay.ts'
+import { isPositiveMoney } from '@/lib/money.ts'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -434,6 +436,32 @@ describe('demo investment split', () => {
       // The old field keeps its meaning: cash after debt.
       expect(cents(t.liquid)).toBe(cents(t.cash) + cents(t.credit_debt))
     }
+  })
+
+  it('has rows for every transaction style, so one screenshot shows them all', async () => {
+    const { items } = await client.getTransactions({ limit: 200 })
+    const kinds = new Set(
+      items.map((t) => amountDisplay(t).tone + (t.pending ? ':pending' : '')),
+    )
+    expect(kinds).toContain('inflow') // income
+    expect(kinds).toContain('outflow')
+    expect(kinds).toContain('muted:pending')
+    expect(kinds).toContain('muted') // transfers
+    expect(
+      items.some(
+        (t) => t.flow_type === 'transfer' && isPositiveMoney(t.amount),
+      ),
+    ).toBe(true)
+    expect(
+      items.some(
+        (t) => t.flow_type === 'transfer' && !isPositiveMoney(t.amount),
+      ),
+    ).toBe(true)
+    // A refund: a positive amount on an expense.
+    expect(
+      items.some((t) => t.flow_type === 'expense' && isPositiveMoney(t.amount)),
+    ).toBe(true)
+    expect(items.some((t) => t.flow_type === 'income')).toBe(true)
   })
 
   it('has two fake cards, one due soon and one with no due day, and the same debt', async () => {

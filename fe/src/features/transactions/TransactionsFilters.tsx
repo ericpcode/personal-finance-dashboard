@@ -1,3 +1,4 @@
+import { categoryLabel } from '@/lib/categoryLabel.ts'
 import { SlidersHorizontal } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useAccounts, useCategories } from '@/api/queries.ts'
@@ -167,14 +168,14 @@ export function TransactionsFilters({
             {groups.map(({ top, children }) =>
               children.length === 0 ? (
                 <option key={top.id} value={top.id}>
-                  {top.name}
+                  {categoryLabel(top.name)}
                 </option>
               ) : (
-                <optgroup key={top.id} label={top.name}>
-                  <option value={top.id}>All {top.name}</option>
+                <optgroup key={top.id} label={categoryLabel(top.name)}>
+                  <option value={top.id}>All {categoryLabel(top.name)}</option>
                   {children.map((child) => (
                     <option key={child.id} value={child.id}>
-                      {child.name}
+                      {categoryLabel(child.name)}
                     </option>
                   ))}
                 </optgroup>

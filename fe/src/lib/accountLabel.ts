@@ -43,6 +43,32 @@ export function hasMask(name: string, last4: string): boolean {
   return new RegExp(`(?<![0-9])${escapeRegExp(last4)}(?![0-9])`).test(name)
 }
 
+/**
+ * The same label in two parts for a two-line cell: the institution and name
+ * on the first line, the ••1234 mask (or "") on the second.
+ */
+export function accountParts({ institution, name, last4 }: AccountLabelParts): {
+  primary: string
+  mask: string
+} {
+  const trimmedName = name.trim()
+  const trimmedInstitution = institution?.trim() ?? ''
+  const prefix =
+    trimmedInstitution &&
+    !startsWithInstitution(trimmedName, trimmedInstitution)
+      ? trimmedInstitution
+      : ''
+  const primary = prefix
+    ? trimmedName
+      ? `${prefix}, ${trimmedName}`
+      : prefix
+    : trimmedName
+  return {
+    primary,
+    mask: last4 && !hasMask(trimmedName, last4) ? `••${last4}` : '',
+  }
+}
+
 export function accountLabel({
   institution,
   name,
