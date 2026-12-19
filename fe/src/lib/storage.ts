@@ -60,6 +60,12 @@ export function loadToken(): StoredToken | null {
 
 /** Save the token in exactly one storage, clearing the other. */
 export function saveToken(token: string, remember: boolean): void {
+  // An empty token (the development bypass) is never stored, so it can never
+  // be "remembered": a reload asks again.
+  if (token === '') {
+    clearToken()
+    return
+  }
   const keep: StorageKind = remember ? 'local' : 'session'
   const drop: StorageKind = remember ? 'session' : 'local'
   remove(drop, TOKEN_KEY)

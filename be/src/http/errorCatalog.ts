@@ -41,6 +41,7 @@ export type Reason = keyof typeof REASONS
 export const LOG_DETAILS = [
   'token_missing',
   'token_mismatch',
+  'dev_bypass_refused',
   'unknown_route',
   'record_not_found',
   'framework_rejected',

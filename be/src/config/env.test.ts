@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  devEmptyTokenEnabled,
+  isLoopbackHost,
   loadEnv,
   requireApiTokenInProduction,
   requireDatabaseUrl,
@@ -166,5 +168,89 @@ describe('HOST, APP_TIMEZONE, and API_TOKEN', () => {
         loadEnv({ NODE_ENV: 'production', API_TOKEN: token }),
       ),
     ).toBe(token)
+  })
+})
+
+describe('isLoopbackHost', () => {
+  it('accepts only loopback names and addresses', () => {
+    for (const h of [
+      '127.0.0.1',
+      '127.1.2.3',
+      'localhost',
+      'LOCALHOST',
+      '::1',
+      '[::1]',
+    ]) {
+      expect(isLoopbackHost(h), h).toBe(true)
+    }
+    for (const h of [
+      '0.0.0.0',
+      '::',
+      '192.168.1.5',
+      '10.0.0.1',
+      'example.com',
+      '127.0.0.1.example.com',
+      'localhost.example.com',
+      '1270.0.0.1',
+      '',
+    ]) {
+      expect(isLoopbackHost(h), h).toBe(false)
+    }
+  })
+})
+
+describe('devEmptyTokenEnabled', () => {
+  const on = {
+    DEV_ALLOW_EMPTY_TOKEN: 'true',
+    NODE_ENV: 'development',
+    HOST: '127.0.0.1',
+  }
+
+  it('is on only when all three conditions hold', () => {
+    expect(devEmptyTokenEnabled(loadEnv(on))).toBe(true)
+    expect(devEmptyTokenEnabled(loadEnv({ ...on, HOST: '::1' }))).toBe(true)
+  })
+
+  it('is off by default', () => {
+    expect(devEmptyTokenEnabled(loadEnv({}))).toBe(false)
+    expect(devEmptyTokenEnabled(loadEnv({ NODE_ENV: 'development' }))).toBe(
+      false,
+    )
+  })
+
+  it('stays off in production and test even if the variable is set', () => {
+    for (const NODE_ENV of ['production', 'test']) {
+      expect(devEmptyTokenEnabled(loadEnv({ ...on, NODE_ENV }))).toBe(false)
+    }
+  })
+
+  it('stays off when the server listens beyond loopback', () => {
+    for (const HOST of ['0.0.0.0', '::', '192.168.1.5', 'example.com']) {
+      expect(devEmptyTokenEnabled(loadEnv({ ...on, HOST })), HOST).toBe(false)
+    }
+  })
+
+  it('needs the exact value "true"', () => {
+    for (const v of ['TRUE', 'True', '1', 'yes', 'on', 'false', ' true']) {
+      expect(
+        devEmptyTokenEnabled(loadEnv({ ...on, DEV_ALLOW_EMPTY_TOKEN: v })),
+        v,
+      ).toBe(false)
+    }
+    // An empty value (a copied .env.example) counts as unset.
+    expect(
+      devEmptyTokenEnabled(loadEnv({ ...on, DEV_ALLOW_EMPTY_TOKEN: '' })),
+    ).toBe(false)
+  })
+
+  it('an unset NODE_ENV (which defaults to development) still needs the opt-in', () => {
+    const { NODE_ENV: _omit, ...rest } = on
+    void _omit
+    expect(devEmptyTokenEnabled(loadEnv(rest))).toBe(true)
+    expect(
+      devEmptyTokenEnabled(
+        loadEnv({ ...rest, DEV_ALLOW_EMPTY_TOKEN: undefined }),
+      ),
+    ).toBe(false)
   })
 })

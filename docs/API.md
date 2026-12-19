@@ -21,6 +21,25 @@ All examples use the fake seed data (`be/src/db/seed/fakeData.ts`): no real name
 - The token is never logged, and request bodies are not read.
 - Authentication runs before routing, so an unauthenticated caller gets `401` for every path, existing or not.
 
+### Development only: an empty token
+
+For local development, `DEV_ALLOW_EMPTY_TOKEN=true` (in `be/.env`; see `be/.env.example`) lets the unlock screen and API calls work **with no token at all**, so you do not have to type it. The unlock screen and a direct API call use the same check (there is one credential, `API_TOKEN`), so this covers both. It is **off by default** and applies only when **all** of these hold:
+
+- `DEV_ALLOW_EMPTY_TOKEN` is exactly `true`,
+- `NODE_ENV` is `development`,
+- `HOST` is a loopback address (`127.x.x.x`, `::1`, or `localhost`), and
+- the request itself passes the checks below.
+
+Per request, a request with no token (no `Authorization` header, an empty one, or `Bearer` with nothing after it) is accepted only if **all** of these hold. This closes DNS rebinding, where a web page makes the browser send requests to your local server under the attacker's own host name:
+
+- the connection comes from loopback (`127.x.x.x`, `::1`, or IPv4-mapped `::ffff:127.x.x.x`),
+- the `Host` header is `localhost`, `127.0.0.1`, or `[::1]` (any port), and
+- an `Origin` header, if present, is an `http` or `https` origin on `localhost`, `127.0.0.1`, or `[::1]` (any port, so the Vite dev server works).
+
+Anything else is refused with the usual `401`, and the log line says `dev_bypass_refused`. A token that is present but wrong is **always** rejected, and the right token always works. Every time the bypass is on, the server logs a warning at startup that says the API is open on loopback (no values in it).
+
+**Production is unchanged.** `production` and `test` can never turn the bypass on, even if the variable is set, and neither can a server that listens beyond loopback (the Docker image and `deploy/docker-compose.yml` set `NODE_ENV=production` and `HOST=0.0.0.0`). The deployment files never contain the variable (the compose check fails if one does). In production a token is still required to start, and requests still need it.
+
 ## Errors
 
 Every error response has the same shape, built from a closed catalog in `be/src/http/errorCatalog.ts`:
@@ -52,15 +71,15 @@ Every error response has the same shape, built from a closed catalog in `be/src/
 
 Find the line with the same `ref` in the backend log, then use this table.
 
-| Status | Code                  | Reason                 | Meaning                                                                  | What to check                                                                                                                                          |
-| ------ | --------------------- | ---------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400    | `invalid_request`     |                        | A parameter is missing, malformed, out of range, unknown, or repeated.   | `fields` lists which. Fix the request. (Also used when the web framework rejects a request, for example a malformed URL.)                              |
-| 401    | `unauthorized`        |                        | No valid bearer token. Sends `WWW-Authenticate: Bearer`.                 | The log line has `detail=token_missing` (no `Bearer` header) or `detail=token_mismatch` (a token was sent but is wrong). Check `API_TOKEN`.            |
-| 404    | `not_found`           |                        | No such path, or a method other than GET.                                | The log line has `detail=unknown_route` (no such route) or `detail=record_not_found` (the route exists, the record does not).                          |
-| 500    | `internal_error`      |                        | A bug or an unexpected failure.                                          | The log line has `sqlstate` (if the database raised it), `error` (the class name), and `at` (the first source location in this project).               |
-| 503    | `service_unavailable` | `schema_out_of_date`   | The database is missing a table, column, or function this build expects. | Run `npm --prefix be run db:migrate`. The startup log also says how many migrations are pending. SQLSTATE `42703`, `42P01`, `42883`, `42704`, `3F000`. |
-| 503    | `service_unavailable` | `database_unavailable` | The database cannot be reached, or closed the connection.                | Is the database up? Is `DATABASE_URL` right? SQLSTATE class `08`, `28`, `57P01`–`57P03`, `53300`, `3D000`, or a refused/reset/timed-out connection.    |
-| 503    | `service_unavailable` | `query_timeout`        | A query was cancelled for taking too long.                               | Check database load and slow queries. SQLSTATE `57014`.                                                                                                |
+| Status | Code                  | Reason                 | Meaning                                                                  | What to check                                                                                                                                                                                                                                                               |
+| ------ | --------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `invalid_request`     |                        | A parameter is missing, malformed, out of range, unknown, or repeated.   | `fields` lists which. Fix the request. (Also used when the web framework rejects a request, for example a malformed URL.)                                                                                                                                                   |
+| 401    | `unauthorized`        |                        | No valid bearer token. Sends `WWW-Authenticate: Bearer`.                 | The log line has `detail=token_missing` (no `Bearer` header) or `detail=token_mismatch` (a token was sent but is wrong), or `detail=dev_bypass_refused` (no token, and the development empty-token setting refused the request's peer, Host, or Origin). Check `API_TOKEN`. |
+| 404    | `not_found`           |                        | No such path, or a method other than GET.                                | The log line has `detail=unknown_route` (no such route) or `detail=record_not_found` (the route exists, the record does not).                                                                                                                                               |
+| 500    | `internal_error`      |                        | A bug or an unexpected failure.                                          | The log line has `sqlstate` (if the database raised it), `error` (the class name), and `at` (the first source location in this project).                                                                                                                                    |
+| 503    | `service_unavailable` | `schema_out_of_date`   | The database is missing a table, column, or function this build expects. | Run `npm --prefix be run db:migrate`. The startup log also says how many migrations are pending. SQLSTATE `42703`, `42P01`, `42883`, `42704`, `3F000`.                                                                                                                      |
+| 503    | `service_unavailable` | `database_unavailable` | The database cannot be reached, or closed the connection.                | Is the database up? Is `DATABASE_URL` right? SQLSTATE class `08`, `28`, `57P01`–`57P03`, `53300`, `3D000`, or a refused/reset/timed-out connection.                                                                                                                         |
+| 503    | `service_unavailable` | `query_timeout`        | A query was cancelled for taking too long.                               | Check database load and slow queries. SQLSTATE `57014`.                                                                                                                                                                                                                     |
 
 A `500` never has a `reason`. A SQLSTATE the table does not list (for example `23505`, a constraint violation) is a `500`, and the code is in the log line.
 

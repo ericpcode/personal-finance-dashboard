@@ -61,7 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const unlock = useCallback(
     (token: string, remember: boolean) => {
-      saveToken(token, remember)
+      saveToken(token, remember && token !== '')
       queryClient.clear()
       setNotice(null)
       setSession({ mode: 'live', token })

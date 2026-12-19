@@ -69,7 +69,10 @@ export function createHttpClient(options: HttpClientOptions): ApiClient {
         method: 'GET',
         headers: {
           Accept: 'application/json',
-          Authorization: `Bearer ${options.token}`,
+          // An empty token (development only) sends no Authorization at all.
+          ...(options.token !== ''
+            ? { Authorization: `Bearer ${options.token}` }
+            : {}),
         },
         cache: 'no-store',
         credentials: 'omit',
