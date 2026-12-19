@@ -1,4 +1,5 @@
 import {
+  devEmptyTokenEnabled,
   loadEnv,
   requireApiTokenInProduction,
   requireDatabaseUrl,
@@ -6,6 +7,7 @@ import {
 import { createDb } from './db/client.js'
 import { checkSchema, logSchemaStatus } from './db/schemaCheck.js'
 import { createApp } from './http/app.js'
+import { devBypassNoticeLine } from './http/auth.js'
 import { consoleLogger } from './http/requestLog.js'
 
 function start(): void {
@@ -14,7 +16,17 @@ function start(): void {
   const apiToken = requireApiTokenInProduction(env)
   const { db, pool } = createDb(requireDatabaseUrl(env))
 
-  const app = createApp({ db, apiToken, timeZone: env.APP_TIMEZONE })
+  const devEmptyToken = devEmptyTokenEnabled(env)
+  if (devEmptyToken) {
+    // Said every time, on stderr: the API is open on this machine.
+    consoleLogger('warn', devBypassNoticeLine())
+  }
+  const app = createApp({
+    db,
+    apiToken,
+    devEmptyToken,
+    timeZone: env.APP_TIMEZONE,
+  })
   const server = app.listen(env.PORT, env.HOST, () => {
     console.log(`Server listening on port ${env.PORT}`)
   })

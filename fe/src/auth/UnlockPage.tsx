@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { allowEmptyToken } from '@/api/config.ts'
 import { verifyToken } from '@/api/client.ts'
 import { isApiError } from '@/api/errors.ts'
 import { Button } from '@/components/ui/button.tsx'
@@ -8,9 +9,12 @@ import { Input } from '@/components/ui/input.tsx'
 import { Label } from '@/components/ui/label.tsx'
 import { useAuth } from './AuthProvider.tsx'
 
-function failureMessage(error: unknown): string {
+function failureMessage(error: unknown, empty: boolean): string {
   if (isApiError(error)) {
     if (error.kind === 'unauthorized') {
+      if (empty) {
+        return 'The server did not accept an empty token. Enter your access token.'
+      }
       return 'That token was not accepted. Check it and try again.'
     }
     if (error.kind === 'network' || error.kind === 'timeout') {
@@ -44,7 +48,7 @@ export function UnlockPage() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     const candidate = token.trim()
-    if (!candidate) {
+    if (!candidate && !allowEmptyToken()) {
       setError('Enter your access token.')
       return
     }
@@ -52,9 +56,9 @@ export function UnlockPage() {
     setError(null)
     try {
       await verifyToken(candidate)
-      unlock(candidate, remember)
+      unlock(candidate, remember && candidate !== '')
     } catch (caught) {
-      setError(failureMessage(caught))
+      setError(failureMessage(caught, candidate === ''))
       setChecking(false)
     }
   }
@@ -98,6 +102,12 @@ export function UnlockPage() {
               Remember on this device
             </Label>
           </div>
+          {allowEmptyToken() && (
+            <p className="text-xs text-muted-foreground">
+              Development build: you can leave the token empty if the local
+              server allows it.
+            </p>
+          )}
           {remember && (
             <p className="text-xs text-muted-foreground">
               The token will stay in this browser until you lock the app. Only

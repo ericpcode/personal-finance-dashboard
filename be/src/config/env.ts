@@ -57,6 +57,15 @@ const envSchema = z.object({
       message: `must be at least ${MIN_API_TOKEN_LENGTH} characters`,
     })
     .optional(),
+  /**
+   * Local development only. "true" lets /api accept a request with NO token
+   * (the unlock screen with an empty field), but only if NODE_ENV is
+   * "development", HOST is a loopback address, and the request itself comes
+   * from loopback with a localhost Host header (see devEmptyTokenEnabled and
+   * http/auth.ts). Anything else, including no value, keeps the token
+   * required. Never set it on a server.
+   */
+  DEV_ALLOW_EMPTY_TOKEN: z.string().optional(),
   DATABASE_URL: z.url().optional(),
   /**
    * Base64 key for Plaid access token encryption (security/tokenCrypto.ts).
@@ -310,6 +319,30 @@ export function requirePgDockerImage(env: Env): string {
     )
   }
   return image
+}
+
+/** True for a loopback interface: 127.x.x.x, ::1, or the name localhost. */
+export function isLoopbackHost(host: string): boolean {
+  const h = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+  return h === 'localhost' || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h)
+}
+
+/**
+ * Whether the empty-token development bypass is switched on at all. All three
+ * must hold: DEV_ALLOW_EMPTY_TOKEN is exactly "true", NODE_ENV is exactly
+ * "development", and the server listens on loopback only. Production and test
+ * can never turn it on, whatever else is set. (The per-request checks in
+ * http/auth.ts then apply on top of this.)
+ */
+export function devEmptyTokenEnabled(env: Env): boolean {
+  return (
+    env.DEV_ALLOW_EMPTY_TOKEN === 'true' &&
+    env.NODE_ENV === 'development' &&
+    isLoopbackHost(env.HOST)
+  )
 }
 
 /**

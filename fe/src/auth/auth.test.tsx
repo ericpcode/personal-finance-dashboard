@@ -193,3 +193,101 @@ describe('lock button', () => {
     expect(screen.queryByText('$3,100.00')).not.toBeInTheDocument()
   })
 })
+
+/**
+ * Development: the unlock screen may send an empty token. Only the server can
+ * accept it; these tests stand in for a server that does, and for one that
+ * does not. (Mode is "test" everywhere else, where an empty field is refused
+ * on the page, without a request.)
+ */
+describe('unlock screen: empty token in a development build', () => {
+  /** A fake server that accepts only a request with no Authorization. */
+  function openServer() {
+    return mockFetch((url, init) => {
+      const auth = (init.headers as Record<string, string>).Authorization
+      if (auth !== undefined) return jsonResponse({}, 401)
+      if (url.startsWith('/api/net-worth')) return jsonResponse(netWorthFixture)
+      return jsonResponse(accountsFixture)
+    })
+  }
+
+  it('sends no Authorization header and unlocks when the server allows it', async () => {
+    vi.stubEnv('MODE', 'development')
+    const fetchMock = openServer()
+    renderApp()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Unlock' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Overview' }),
+    ).toBeInTheDocument()
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/accounts')
+    expect(init?.headers as Record<string, string>).not.toHaveProperty(
+      'Authorization',
+    )
+    vi.unstubAllEnvs()
+  })
+
+  it('shows a clear message when the server does not accept an empty token', async () => {
+    vi.stubEnv('MODE', 'development')
+    fakeServer() // accepts only GOOD, like production
+    renderApp()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Unlock' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'did not accept an empty token',
+    )
+    expect(screen.getByRole('button', { name: 'Unlock' })).toBeEnabled()
+    vi.unstubAllEnvs()
+  })
+
+  it('never stores an empty token, even with "Remember" ticked, and asks again after a reload', async () => {
+    vi.stubEnv('MODE', 'development')
+    openServer()
+    const { unmount } = renderApp()
+    const user = userEvent.setup()
+    await user.click(screen.getByLabelText('Remember on this device'))
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    await screen.findByRole('heading', { name: 'Overview' })
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_KEY)).toBeNull()
+    unmount()
+    renderApp()
+    expect(screen.getByRole('button', { name: 'Unlock' })).toBeInTheDocument()
+    vi.unstubAllEnvs()
+  })
+
+  it('is not offered in a production build or in tests: an empty field is refused on the page', async () => {
+    for (const mode of ['production', 'test']) {
+      vi.stubEnv('MODE', mode)
+      const fetchMock = openServer()
+      const { unmount } = renderApp()
+      await userEvent
+        .setup()
+        .click(screen.getByRole('button', { name: 'Unlock' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Enter your access token',
+      )
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(screen.queryByText(/Development build/)).toBeNull()
+      unmount()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('still sends a typed token as before', async () => {
+    vi.stubEnv('MODE', 'development')
+    const fetchMock = fakeServer()
+    renderApp()
+    const user = await typeToken(GOOD)
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    await screen.findByRole('heading', { name: 'Overview' })
+    expect(
+      (fetchMock.mock.calls[0][1]?.headers as Record<string, string>)
+        .Authorization,
+    ).toBe(`Bearer ${GOOD}`)
+    vi.unstubAllEnvs()
+  })
+})

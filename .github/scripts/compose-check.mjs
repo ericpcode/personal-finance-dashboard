@@ -85,6 +85,10 @@ export function checkRendered(
     }
 
     for (const key of Object.keys(s.environment ?? {})) {
+      if (key === "DEV_ALLOW_EMPTY_TOKEN")
+        bad(
+          `${at} must not be given DEV_ALLOW_EMPTY_TOKEN (development only, never deployed)`,
+        );
       if (name !== "jobs" && JOBS_ONLY.some((re) => re.test(key)))
         bad(`${at} must not be given ${key} (only jobs may)`);
     }
@@ -199,6 +203,10 @@ export function checkFiles(files) {
         bad(
           "enables Tailscale Funnel, which would put the dashboard on the public internet",
         );
+    if (/DEV_ALLOW_EMPTY_TOKEN/.test(text))
+      bad(
+        "mentions DEV_ALLOW_EMPTY_TOKEN, a development-only setting that must never be in a deployment file",
+      );
     if (/docker\.sock/.test(text))
       bad("mentions the Docker socket, which must never be mounted");
     if (/^\s*privileged\s*:\s*true/m.test(text)) bad("sets privileged: true");

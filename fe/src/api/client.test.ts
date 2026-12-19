@@ -182,3 +182,21 @@ describe('verifyToken', () => {
     })
   })
 })
+
+describe('an empty token (development only)', () => {
+  it('sends no Authorization header at all', async () => {
+    const fetchMock = mockFetch(() => jsonResponse({ accounts: [] }))
+    await createHttpClient({ token: '' }).getAccounts()
+    const init = fetchMock.mock.calls[0][1]
+    expect(init?.headers).not.toHaveProperty('Authorization')
+  })
+
+  it('still sends the Bearer header for a real token', async () => {
+    const fetchMock = mockFetch(() => jsonResponse({ accounts: [] }))
+    await createHttpClient({ token: 'fake-token' }).getAccounts()
+    expect(
+      (fetchMock.mock.calls[0][1]?.headers as Record<string, string>)
+        .Authorization,
+    ).toBe('Bearer fake-token')
+  })
+})

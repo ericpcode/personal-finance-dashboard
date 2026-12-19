@@ -201,6 +201,7 @@ Building the `web` image on a 1 GB host may run out of memory. Build on the PC a
 
 ## Troubleshooting
 
+- **The API accepts an empty token on a server:** it should not. The development-only empty-token setting (`docs/API.md`, "Development only: an empty token") cannot be turned on in production or when the server listens beyond loopback, and the compose check refuses it in any deployment file. If you see a startup warning that says the API is open on loopback, you are running a development server, not this stack.
 - **`docker compose` says a variable is missing:** `DATABASE_URL` and `API_TOKEN` are required for the `api`. Fill them in `deploy/.env`.
 - **The dashboard says it cannot reach the API:** `docker compose logs api` and `docker compose logs web`. A `502` from `/api` means `web` cannot reach `api`; check `docker compose ps`.
 - **A job failed:** the output line carries an error reference or an alert id; look it up in `docs/ALERTS.md`. Never paste job output that contains real data into a public place.

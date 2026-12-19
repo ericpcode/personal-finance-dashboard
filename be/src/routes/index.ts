@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { bearerAuth } from '../http/auth.js'
+import { bearerAuth, type BearerAuthOptions } from '../http/auth.js'
 import { notFoundHandler } from '../http/errors.js'
 import { recordMount } from '../http/requestLog.js'
 import { accountsRouter } from './accounts.js'
@@ -19,6 +19,7 @@ import { transactionsRouter } from './transactions.js'
 export function apiRouter(
   context: RouteContext,
   token: string | undefined,
+  auth: BearerAuthOptions = {},
 ): Router {
   const router = Router()
   router.use((req, res, next) => {
@@ -27,7 +28,7 @@ export function apiRouter(
     recordMount(res, req.baseUrl)
     next()
   })
-  router.use(bearerAuth(token))
+  router.use(bearerAuth(token, auth))
   router.use((_req, res, next) => {
     // Private financial data: never cache it.
     res.set('Cache-Control', 'no-store')

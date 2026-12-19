@@ -73,3 +73,27 @@ describe('when storage is blocked', () => {
     expect(() => saveToken('abc', false)).not.toThrow()
   })
 })
+
+describe('an empty token (the development bypass)', () => {
+  afterEach(() => clearToken())
+
+  it('is never written, even when remembered', () => {
+    saveToken('', true)
+    saveToken('', false)
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_KEY)).toBeNull()
+    expect(loadToken()).toBeNull()
+  })
+
+  it('removes a token that was stored before', () => {
+    saveToken('abc', true)
+    saveToken('', true)
+    expect(loadToken()).toBeNull()
+  })
+
+  it('reads a stored empty string as no token (so a reload locks)', () => {
+    window.localStorage.setItem(TOKEN_KEY, '')
+    window.sessionStorage.setItem(TOKEN_KEY, '')
+    expect(loadToken()).toBeNull()
+  })
+})

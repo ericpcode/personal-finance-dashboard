@@ -10,6 +10,8 @@ export interface AppOptions {
   db?: Db
   /** Bearer token for /api. Unset means /api is open (development only). */
   apiToken?: string
+  /** Development only: see devEmptyTokenEnabled. Default off. */
+  devEmptyToken?: boolean
   /** APP_TIMEZONE. */
   timeZone?: string
   /** Clock, for tests: the API's "today" and the request log's time. */
@@ -38,6 +40,7 @@ export function createApp(options: AppOptions = {}): Express {
           now: options.now ?? (() => new Date()),
         },
         options.apiToken,
+        { devEmptyToken: options.devEmptyToken },
       ),
     )
   }

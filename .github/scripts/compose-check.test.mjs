@@ -162,6 +162,16 @@ test("rendered rules", async (t) => {
     ],
     ["a secret in the api", null, null],
     [
+      "the dev empty-token bypass passed to the api",
+      (c) => (c.services.api.environment.DEV_ALLOW_EMPTY_TOKEN = "true"),
+      "DEV_ALLOW_EMPTY_TOKEN",
+    ],
+    [
+      "the dev empty-token bypass passed to any other service",
+      (c) => (c.services.web.environment = { DEV_ALLOW_EMPTY_TOKEN: "true" }),
+      "DEV_ALLOW_EMPTY_TOKEN",
+    ],
+    [
       "jobs-only variable in the api",
       (c) => (c.services.api.environment.TOKEN_ENCRYPTION_KEY = "x"),
       "only jobs",
@@ -320,6 +330,12 @@ test("file rules", async (t) => {
       "deploy/a.conf",
       "[store]\ntype = drive\n",
       "rclone remote",
+    ],
+    [
+      "the dev bypass named in a deploy file",
+      "deploy/.env.example",
+      "# DEV_ALLOW_EMPTY_TOKEN=true",
+      "DEV_ALLOW_EMPTY_TOKEN",
     ],
     [
       "the socket in text",
