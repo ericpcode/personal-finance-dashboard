@@ -20,6 +20,7 @@ const pos = (
   price: market_value === null ? null : '1.00000000',
   market_value,
   cost_basis: null,
+  price_as_of: null,
   ...extra,
 })
 const account = (
@@ -31,6 +32,8 @@ const account = (
   institution: 'Test Bank',
   account_type: 'brokerage',
   as_of: '2026-06-15',
+  synced_at: '2026-06-15T10:05:00.000Z',
+  prices_as_of: null,
   total_market_value: '0.00',
   unpriced: 0,
   positions,

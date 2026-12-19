@@ -1,7 +1,9 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Card } from '@/components/ui/card.tsx'
-import { formatDate, formatMoney } from '@/lib/money.ts'
+import { formatMoney } from '@/lib/money.ts'
+import { AsOfTime } from './AsOfTime.tsx'
+import { freshness, pricesDiffer } from './freshness.ts'
 import { PositionsTable } from './PositionsTable.tsx'
 import type { HoldingsAccount } from './topHoldings.ts'
 
@@ -34,6 +36,7 @@ export function HoldingsGroup({
   const titleId = `${base}-title`
   const panelId = `${base}-panel`
   const count = account.positions.length
+  const asOf = freshness(account)
 
   return (
     <Card role="region" aria-labelledby={titleId} className="gap-0 py-0">
@@ -61,8 +64,10 @@ export function HoldingsGroup({
               {label}
             </span>
             <span className="block text-xs font-normal text-muted-foreground">
-              {count} {count === 1 ? 'position' : 'positions'} · as of{' '}
-              {formatDate(account.as_of)}
+              {count} {count === 1 ? 'position' : 'positions'}
+            </span>
+            <span className="block text-xs font-normal text-muted-foreground">
+              {asOf.label} <AsOfTime value={asOf.value} />
             </span>
           </span>
         </button>
@@ -90,6 +95,7 @@ export function HoldingsGroup({
         ) : (
           <PositionsTable
             positions={account.positions}
+            showPriceTimes={pricesDiffer(account.positions)}
             caption={`Positions in ${label}`}
           />
         )}

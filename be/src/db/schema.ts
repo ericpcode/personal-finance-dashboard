@@ -357,6 +357,12 @@ export const holdings = pgTable(
     price: decimal8('price'),
     /** Total market value of the position as reported by the institution. */
     marketValue: money('market_value'),
+    /**
+     * When `price` was current, if the institution says (Plaid's
+     * institution_price_datetime; placeholder midnight-UTC times are dropped).
+     * Null for most securities and for rows written before this column.
+     */
+    priceDatetime: timestamp('price_datetime', { withTimezone: true }),
     asOf: date('as_of').notNull(),
     ...timestamps,
   },

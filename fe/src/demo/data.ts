@@ -572,6 +572,7 @@ export function createDemoData(now: Date = new Date()) {
     quantity: string,
     price: string | null,
     marketValue: string | null,
+    priceAsOf: string | null = null,
   ) => ({
     symbol,
     security_name: name,
@@ -580,7 +581,20 @@ export function createDemoData(now: Date = new Date()) {
     price,
     market_value: marketValue,
     cost_basis: null,
+    price_as_of: priceAsOf,
   })
+
+  // Fake times, relative to the demo's own now (whole minutes, ISO UTC like
+  // the API): every account was "synced" two hours ago; only the demo coins
+  // carry price times, a few minutes apart, so the crypto group shows
+  // "Prices as of" and a time per row, and the others show "Last synced".
+  const minutesAgo = (minutes: number) =>
+    new Date(
+      Math.floor(now.getTime() / 60_000) * 60_000 - minutes * 60_000,
+    ).toISOString()
+  const syncedAt = minutesAgo(120)
+  const btcPriceAt = minutesAgo(15)
+  const ethPriceAt = minutesAgo(20)
 
   const holdings: Holdings = {
     total_market_value: '45953.70',
@@ -591,6 +605,8 @@ export function createDemoData(now: Date = new Date()) {
         institution: 'Sample Brokerage',
         account_type: 'brokerage',
         as_of: today,
+        synced_at: syncedAt,
+        prices_as_of: null,
         total_market_value: DEMO_HOLDINGS_VALUE['demo-brokerage'],
         unpriced: 1,
         positions: [
@@ -643,6 +659,8 @@ export function createDemoData(now: Date = new Date()) {
         institution: 'Sample Brokerage',
         account_type: 'retirement',
         as_of: today,
+        synced_at: syncedAt,
+        prices_as_of: null,
         total_market_value: DEMO_HOLDINGS_VALUE['demo-retirement'],
         unpriced: 0,
         positions: [
@@ -670,6 +688,9 @@ export function createDemoData(now: Date = new Date()) {
         institution: 'Sample Exchange',
         account_type: 'crypto',
         as_of: today,
+        synced_at: syncedAt,
+        // The oldest of the coins' price times, as the API reports it.
+        prices_as_of: ethPriceAt,
         total_market_value: DEMO_HOLDINGS_VALUE['demo-crypto'],
         unpriced: 0,
         positions: [
@@ -680,6 +701,7 @@ export function createDemoData(now: Date = new Date()) {
             '0.12345678',
             '30000.00000000',
             '3703.70',
+            btcPriceAt,
           ),
           position(
             'DEMOETH',
@@ -688,6 +710,7 @@ export function createDemoData(now: Date = new Date()) {
             '1.25000000',
             '1000.00000000',
             '1250.00',
+            ethPriceAt,
           ),
         ],
       },

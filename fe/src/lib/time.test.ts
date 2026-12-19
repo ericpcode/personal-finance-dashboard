@@ -4,6 +4,7 @@ import {
   addMonths,
   APP_TIMEZONE,
   dateInZone,
+  formatDateTime,
   isIsoDate,
   lastDayOfMonth,
   monthInZone,
@@ -89,5 +90,48 @@ describe('lastDayOfMonth', () => {
     expect(lastDayOfMonth('2028-02')).toBe('2028-02-29')
     expect(lastDayOfMonth('2026-04')).toBe('2026-04-30')
     expect(lastDayOfMonth('2026-12')).toBe('2026-12-31')
+  })
+})
+
+describe('formatDateTime', () => {
+  const ny = (v: string, year = true) =>
+    formatDateTime(v, { timeZone: NY, year })
+
+  it('formats in the app time zone with its abbreviation', () => {
+    expect(ny('2026-06-15T14:32:00.000Z')).toBe('Jun 15, 2026, 10:32 AM EDT')
+    expect(ny('2026-12-19T15:05:00.000Z')).toBe('Dec 19, 2026, 10:05 AM EST')
+    expect(ny('2026-12-19T15:05:00.000Z', false)).toBe('Dec 19, 10:05 AM EST')
+    expect(ny('2026-12-19T15:05:00Z')).toBe('Dec 19, 2026, 10:05 AM EST')
+  })
+
+  it('uses the local day across midnight UTC', () => {
+    // 03:30 UTC on Dec 20 is 10:30 PM on Dec 19 in New York.
+    expect(ny('2026-12-20T03:30:00.000Z')).toBe('Dec 19, 2026, 10:30 PM EST')
+    expect(ny('2026-12-20T05:00:00.000Z')).toBe('Dec 20, 2026, 12:00 AM EST')
+    // And across a year boundary.
+    expect(ny('2027-01-01T04:59:00.000Z')).toBe('Dec 31, 2026, 11:59 PM EST')
+  })
+
+  it('follows daylight-saving changes', () => {
+    // Spring forward, Mar 8 2026: 1:59 AM EST, then 3:00 AM EDT.
+    expect(ny('2026-03-08T06:59:00.000Z')).toBe('Mar 8, 2026, 1:59 AM EST')
+    expect(ny('2026-03-08T07:00:00.000Z')).toBe('Mar 8, 2026, 3:00 AM EDT')
+    // Fall back, Nov 1 2026: 1:30 AM happens twice, told apart by the zone.
+    expect(ny('2026-11-01T05:30:00.000Z')).toBe('Nov 1, 2026, 1:30 AM EDT')
+    expect(ny('2026-11-01T06:30:00.000Z')).toBe('Nov 1, 2026, 1:30 AM EST')
+  })
+
+  it('works in another zone', () => {
+    expect(
+      formatDateTime('2026-06-15T14:32:00.000Z', { timeZone: 'UTC' }),
+    ).toBe('Jun 15, 2026, 2:32 PM UTC')
+  })
+
+  it('shows a bare date as a date only, and anything else as a dash', () => {
+    expect(ny('2026-06-15')).toBe('Jun 15, 2026')
+    expect(ny('2026-02-30')).toBe('—')
+    expect(ny('not a time')).toBe('—')
+    expect(ny('2026-06-15T14:32:00+02:00')).toBe('—')
+    expect(ny('')).toBe('—')
   })
 })

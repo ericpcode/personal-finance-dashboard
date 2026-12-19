@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { listAccounts } from '../src/db/queries/accounts.js'
 import { listCategories } from '../src/db/queries/categories.js'
 import type { Db } from '../src/db/queries/run.js'
-import { getHoldings } from '../src/db/queries/holdings.js'
+import { getHoldings, pricesAsOf } from '../src/db/queries/holdings.js'
 import { getNetWorth, getNetWorthHistory } from '../src/db/queries/netWorth.js'
 import { getSpendingByCategory } from '../src/db/queries/spending.js'
 import { getMonthlySummary } from '../src/db/queries/summary.js'
@@ -729,5 +729,51 @@ describe('getHoldings', () => {
   it('keeps quantities exact', async () => {
     const h = await getHoldings(ctx.db)
     expect(h.accounts[1]?.positions[0]?.quantity).toBe('100.12345678')
+  })
+
+  it('reports the sync time and, when every price has one, the price time', async () => {
+    const h = await getHoldings(ctx.db)
+    const [brokerage, roth] = h.accounts
+    // The sync time comes from created_at, so rows with no price time get it.
+    expect(brokerage?.synced_at).toBe('2026-06-15T10:05:00.000Z')
+    // Mixed: FAKEA has a price time, FAKEB does not (an old-style null row).
+    expect(brokerage?.prices_as_of).toBeNull()
+    const pos = (s: string) => brokerage?.positions.find((p) => p.symbol === s)
+    expect(pos('FAKEA')?.price_as_of).toBe('2026-06-15T14:32:00.000Z')
+    expect(pos('FAKEB')?.price_as_of).toBeNull()
+    expect(roth?.synced_at).toBe('2026-06-15T10:05:00.000Z')
+    expect(roth?.prices_as_of).toBe('2026-06-14T20:00:00.000Z')
+  })
+})
+
+describe('pricesAsOf', () => {
+  const p = (price: string | null, price_as_of: string | null) => ({
+    symbol: 'FAKE',
+    security_name: null,
+    security_type: null,
+    quantity: '1.00000000',
+    price,
+    market_value: null,
+    cost_basis: null,
+    price_as_of,
+  })
+
+  it('is the oldest time when every priced position has one', () => {
+    expect(
+      pricesAsOf([
+        p('1', '2026-06-15T14:32:00.000Z'),
+        p('1', '2026-06-15T09:00:00.000Z'),
+        // Unpriced positions do not count.
+        p(null, null),
+      ]),
+    ).toBe('2026-06-15T09:00:00.000Z')
+  })
+
+  it('is null when any priced position has no time, or nothing is priced', () => {
+    expect(
+      pricesAsOf([p('1', '2026-06-15T14:32:00.000Z'), p('1', null)]),
+    ).toBeNull()
+    expect(pricesAsOf([p(null, null)])).toBeNull()
+    expect(pricesAsOf([])).toBeNull()
   })
 })

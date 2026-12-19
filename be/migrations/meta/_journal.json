@@ -71,6 +71,13 @@
       "when": 1797655014447,
       "tag": "0009_tough_talon",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797708765645,
+      "tag": "0010_flippant_black_tom",
+      "breakpoints": true
     }
   ]
 }

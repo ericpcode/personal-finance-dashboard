@@ -83,3 +83,58 @@ export function isIsoDate(value: string): boolean {
     moved.getUTCDate() === day
   )
 }
+
+const MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const
+
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
+
+/**
+ * An ISO UTC instant as a short local time in a time zone, with the zone's
+ * abbreviation: "Jun 15, 2026, 10:32 AM EDT" ("Jun 15, 10:32 AM EDT" with
+ * year: false). Built from parts so the spacing never depends on the ICU
+ * version. A bare YYYY-MM-DD shows as a date only; anything else as "—".
+ */
+export function formatDateTime(
+  value: string,
+  {
+    timeZone = APP_TIMEZONE,
+    year = true,
+  }: { timeZone?: string; year?: boolean } = {},
+): string {
+  if (!ISO_INSTANT.test(value)) {
+    if (!isIsoDate(value)) return '—'
+    const [y, m, d] = value.split('-').map(Number)
+    return `${MONTH_NAMES[m - 1]} ${d}${year ? `, ${y}` : ''}`
+  }
+  const instant = new Date(value)
+  if (Number.isNaN(instant.getTime())) return '—'
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hourCycle: 'h12',
+    timeZoneName: 'short',
+  }).formatToParts(instant)
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? ''
+  const month = MONTH_NAMES[Number(get('month')) - 1] ?? ''
+  const date = `${month} ${get('day')}${year ? `, ${get('year')}` : ''}`
+  const period = get('dayPeriod').toUpperCase()
+  return `${date}, ${get('hour')}:${get('minute')} ${period} ${get('timeZoneName')}`
+}

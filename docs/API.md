@@ -424,6 +424,8 @@ No parameters. Each active account's latest holdings (its newest `as_of`), bigge
       "institution": "Globex Fake Brokerage",
       "account_type": "brokerage",
       "as_of": "2026-06-15",
+      "synced_at": "2026-06-15T10:05:00.000Z",
+      "prices_as_of": null,
       "total_market_value": "1610.00",
       "unpriced": 1,
       "positions": [
@@ -434,7 +436,8 @@ No parameters. Each active account's latest holdings (its newest `as_of`), bigge
           "quantity": "10.00000000",
           "price": "100.00000000",
           "market_value": "1000.00",
-          "cost_basis": "800.00"
+          "cost_basis": "800.00",
+          "price_as_of": "2026-06-15T14:32:00.000Z"
         }
       ]
     }
@@ -443,6 +446,14 @@ No parameters. Each active account's latest holdings (its newest `as_of`), bigge
 ```
 
 `unpriced` counts positions with no market value; they are left out of the totals.
+
+**Times.** `as_of` is the date of the account's latest holdings. The time fields are ISO 8601 instants in UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`). Each one is always present: `null` when it is unknown, never left out.
+
+- `price_as_of` (each position): when the institution says the price was current (Plaid's `institution_price_datetime`, sent by only some institutions, often only for crypto). It is `null` when not sent, when Plaid sends a placeholder midnight-UTC time, or when the position has no price. Rows stored before this field existed stay `null` until the next sync.
+- `prices_as_of` (each account): the **oldest** `price_as_of` among the account's priced positions. It is set only when every priced position has one, so it never claims prices are fresher than they are. Otherwise it is `null`.
+- `synced_at` (each account, never `null`): when the sync last wrote this account's holdings (the newest `created_at` of the latest rows; each sync deletes and re-inserts the day's rows). It comes from `created_at`, so it works right away, also for rows stored before `price_as_of` existed.
+
+The Holdings page shows "Prices as of …" when `prices_as_of` is set, and otherwise "Last synced …" from `synced_at`. Times are shown in `APP_TIMEZONE` with the zone's abbreviation. When an account's priced positions have different `price_as_of` values (for example crypto next to stocks), each row also shows its own price time.
 
 ## Fake data and tests
 

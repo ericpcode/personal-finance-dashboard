@@ -205,6 +205,30 @@ export interface MappedHolding {
   securityType: string | null
   price: string | null
   marketValue: string | null
+  /** When `price` was current, as an ISO instant; null if unknown. */
+  priceDatetime: Date | null
+}
+
+const ISO_DATETIME =
+  /^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/
+
+/**
+ * Plaid's institution_price_datetime as an instant, or null. Plaid warns the
+ * time can be a placeholder such as 00:00:00: a time of exactly midnight is
+ * treated as "no time given", since a date alone is not a price time. Also
+ * null when there is no price, or the value does not parse.
+ */
+export function priceDatetime(
+  value: string | null | undefined,
+  price: number | null,
+): Date | null {
+  if (price === null || value === null || value === undefined) return null
+  const match = ISO_DATETIME.exec(value)
+  if (!match) return null
+  const [, hh, mm, ss] = match
+  if (hh === '00' && mm === '00' && ss === '00') return null
+  const instant = new Date(value)
+  return Number.isNaN(instant.getTime()) ? null : instant
 }
 
 /**
@@ -260,6 +284,10 @@ export function mapHoldingsDetailed(
           : plaidNumberToDecimal8(h.institution_price),
       marketValue:
         h.institution_value === null ? null : plaidMoney(h.institution_value),
+      priceDatetime: priceDatetime(
+        h.institution_price_datetime,
+        h.institution_price,
+      ),
     })
   }
   return { mapped: out, noQuantity }

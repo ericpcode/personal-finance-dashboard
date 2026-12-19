@@ -93,6 +93,8 @@ interface FakeHolding {
   price: number | null
   value: number | null
   cost: number | null
+  /** institution_price_datetime; left out of the response when undefined. */
+  priceDatetime?: string | null
 }
 /** An account an investments response lists but accounts/get didn't. */
 interface FakeExtraAccount {
@@ -277,6 +279,9 @@ function fakePlaid(items: Record<string, FakeItem>) {
           institution_price: x.price,
           institution_value: x.value,
           cost_basis: x.cost,
+          ...(x.priceDatetime === undefined
+            ? {}
+            : { institution_price_datetime: x.priceDatetime }),
         })),
         securities: r.securities.map(toSecurity),
       }
@@ -1005,6 +1010,42 @@ describe('syncPlaid investments: holdings', () => {
       quantity: '0.25000000',
       securityType: 'cryptocurrency',
     })
+  })
+
+  it('stores the price time when given, and null otherwise', async () => {
+    await makeItem('1')
+    const { client } = fakePlaid({
+      [tokenFor('1')]: {
+        accounts: [invAccount('inv')],
+        products: ['investments'],
+        holdings: {
+          accounts: ['inv'],
+          securities: [
+            sec('btc', 'BTC', 'cryptocurrency'),
+            sec('eq', TICKER),
+            sec('mid', `${TICKER}M`),
+          ],
+          holdings: [
+            holding('inv', 'btc', 0.5, {
+              priceDatetime: '2026-06-15T14:32:05Z',
+            }),
+            holding('inv', 'eq', 2),
+            // Plaid's placeholder midnight: not a real price time.
+            holding('inv', 'mid', 1, {
+              priceDatetime: '2026-06-15T00:00:00Z',
+            }),
+          ],
+        },
+      },
+    })
+    await run(client, { only: 'investments' })
+    const rows = await holdingRows('inv')
+    const by = (s: string) => rows.find((r) => r.symbol === s)
+    expect(by('BTC')?.priceDatetime?.toISOString()).toBe(
+      '2026-06-15T14:32:05.000Z',
+    )
+    expect(by(TICKER)?.priceDatetime).toBeNull()
+    expect(by(`${TICKER}M`)?.priceDatetime).toBeNull()
   })
 
   it('handles an empty holdings response', async () => {

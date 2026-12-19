@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { formatPrice, formatQuantity } from '@/lib/decimal.ts'
 import { formatMoney } from '@/lib/money.ts'
 import { cn } from '@/lib/utils.ts'
+import { AsOfTime } from './AsOfTime.tsx'
 import { securityTypeLabel } from './securityType.ts'
 import {
   positionName,
@@ -39,9 +40,12 @@ function Label({ children }: { children: ReactNode }) {
 export function PositionsTable({
   positions,
   caption,
+  showPriceTimes = false,
 }: {
   positions: HoldingsAccount['positions']
   caption: string
+  /** Show each price's own time (when an account's price times differ). */
+  showPriceTimes?: boolean
 }) {
   return (
     <table role="table" className="w-full border-collapse text-sm">
@@ -128,6 +132,12 @@ export function PositionsTable({
                   <Missing what="No price" />
                 ) : (
                   <span>{formatPrice(p.price)}</span>
+                )}
+                {showPriceTimes && p.price !== null && p.price_as_of && (
+                  <span className="block text-xs text-muted-foreground">
+                    <span className="sr-only">Price as of </span>
+                    <AsOfTime value={p.price_as_of} year={false} />
+                  </span>
                 )}
               </td>
               <td

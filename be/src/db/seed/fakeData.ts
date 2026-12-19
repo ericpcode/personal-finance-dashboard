@@ -23,6 +23,9 @@ import {
 } from '../schema.js'
 
 /** A valid UUID for fake row number n (same n, same id, every run). */
+/** Fake time the seeded 2026-06-15 holdings were "synced". */
+const FAKE_HOLDINGS_SYNCED_AT = new Date('2026-06-15T10:05:00Z')
+
 export function fakeId(kind: string, n: number): string {
   const prefix = { inst: '1', acct: '2', cat: '3', txn: '4', pair: '5' }[kind]
   if (!prefix) throw new Error(`unknown fake id kind: ${kind}`)
@@ -415,7 +418,11 @@ export async function seedFakeData(
         price: '100',
         marketValue: '1000.00',
         costBasis: '800.00',
+        // Fake price time for one position only: the account's prices are
+        // mixed, so the API falls back to the sync time.
+        priceDatetime: new Date('2026-06-15T14:32:00Z'),
         asOf: '2026-06-15',
+        createdAt: FAKE_HOLDINGS_SYNCED_AT,
       },
       {
         accountId: T.brokerage,
@@ -427,6 +434,7 @@ export async function seedFakeData(
         marketValue: '110.00',
         costBasis: '100.00',
         asOf: '2026-06-15',
+        createdAt: FAKE_HOLDINGS_SYNCED_AT,
       },
       {
         accountId: T.brokerage,
@@ -437,6 +445,7 @@ export async function seedFakeData(
         price: '1',
         marketValue: '500.00',
         asOf: '2026-06-15',
+        createdAt: FAKE_HOLDINGS_SYNCED_AT,
       },
       {
         accountId: T.brokerage,
@@ -445,6 +454,7 @@ export async function seedFakeData(
         securityName: 'Fake Unpriced',
         securityType: 'equity',
         asOf: '2026-06-15',
+        createdAt: FAKE_HOLDINGS_SYNCED_AT,
       },
       {
         accountId: T.roth,
@@ -454,7 +464,10 @@ export async function seedFakeData(
         securityType: 'mutual fund',
         price: '199.77',
         marketValue: '20000.00',
+        // Every priced position has a time: the API reports prices_as_of.
+        priceDatetime: new Date('2026-06-14T20:00:00Z'),
         asOf: '2026-06-15',
+        createdAt: FAKE_HOLDINGS_SYNCED_AT,
       },
     ])
   })
