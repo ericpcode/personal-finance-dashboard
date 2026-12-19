@@ -47,7 +47,8 @@ const line = (
   debit: string,
   credit = '',
   card = LAST4,
-) => `${posted},${posted},${card},${description},Merchandise,${debit},${credit}`
+  category = 'Merchandise',
+) => `${posted},${posted},${card},${description},${category},${debit},${credit}`
 const csv = (...lines: string[]) => [HEADER, ...lines].join('\r\n') + '\r\n'
 
 beforeAll(async () => {
@@ -223,7 +224,8 @@ describe('apply', () => {
         source: 'csv',
         pending: false,
         merchant: null,
-        plaidCategory: null,
+        plaidCategory:
+          'GENERAL_MERCHANDISE > GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE',
         categoryId: null,
         categorySource: null,
         externalId: null,
@@ -592,7 +594,7 @@ describe('file shapes and amounts', () => {
     expect(e.invalid?.amount).toBe(1)
   })
 
-  it('does not take the bank category column', async () => {
+  it('stores the mapped category, never the bank name', async () => {
     const id = await newCard(84, 'Acme Shape Card 4')
     await run(csv(line('2026-03-02', 'FAKE COFFEE', '4.50')), {
       accountId: id,
@@ -601,6 +603,7 @@ describe('file shapes and amounts', () => {
     })
     const [row] = await csvRows(id)
     expect(JSON.stringify(row)).not.toContain('Merchandise')
+    expect(row?.plaidCategory).toMatch(/^GENERAL_MERCHANDISE > /)
   })
 })
 
@@ -753,7 +756,7 @@ describe('the real process', () => {
       const r = exec(args, {})
       expect(r.status).toBe(1)
       expect(r.stderr.trim()).toBe(
-        'Usage: import:csv <file> <account-uuid> [--apply] [--cutoff YYYY-MM-DD]',
+        'Usage: import:csv <file> <account-uuid> [--backfill-categories] [--apply] [--cutoff YYYY-MM-DD]',
       )
       expect(r.stdout).toBe('')
     }

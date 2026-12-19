@@ -9,8 +9,18 @@ describe('parseArgs', () => {
       file: 'file.csv',
       accountId: ID,
       apply: false,
+      backfillCategories: false,
       cutoff: undefined,
     })
+  })
+
+  it('reads --backfill-categories, with or without --apply', () => {
+    expect(
+      parseArgs(['f.csv', ID, '--backfill-categories'])?.backfillCategories,
+    ).toBe(true)
+    expect(
+      parseArgs(['--apply', 'f.csv', ID, '--backfill-categories']),
+    ).toMatchObject({ apply: true, backfillCategories: true })
   })
 
   it('reads --apply and --cutoff in any order', () => {
@@ -20,6 +30,7 @@ describe('parseArgs', () => {
       file: 'f.csv',
       accountId: ID,
       apply: true,
+      backfillCategories: false,
       cutoff: '2026-04-10',
     })
     expect(parseArgs(['f.csv', '--cutoff', '2026-04-10', ID])?.cutoff).toBe(
@@ -38,6 +49,8 @@ describe('parseArgs', () => {
     [['f.csv', ID, '--cutoff', '04/10/2026']],
     [['f.csv', ID, '--cutoff', '2026-04-10', '--cutoff', '2026-04-09']],
     [['f.csv', ID, '--force']],
+    [['f.csv', ID, '--backfill-categories', '--backfill-categories']],
+    [['f.csv', ID, '--backfill-categories=1']],
     [['f.csv', ID, '--apply=true']],
     [['', ID]],
   ])('refuses %j', (argv) => {

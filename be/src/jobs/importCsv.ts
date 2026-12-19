@@ -8,13 +8,17 @@
  * Every message and count here is fixed text or a number. No description,
  * amount, date from the file, card number or path ever leaves this module.
  */
-import { and, eq, min, sql } from 'drizzle-orm'
+import { and, eq, isNull, min, sql } from 'drizzle-orm'
 import type { Database } from '../db/client.js'
 import { accounts, importBatches, transactions } from '../db/schema.js'
 import { defaultFlowType } from '../finance/classify.js'
 import { dedupeKeys } from '../imports/dedupe.js'
 import { CsvSyntaxError, parseCsv } from '../imports/csv.js'
-import type { ImportFormat, InvalidReason } from '../imports/formats.js'
+import type {
+  ImportFormat,
+  InvalidReason,
+  ParsedRow,
+} from '../imports/formats.js'
 
 /** A refusal with a fixed, content-free message. */
 export class ImportRefusal extends Error {
@@ -72,9 +76,24 @@ function emptyInvalid(): Record<InvalidReason, number> {
   return { columns: 0, date: 0, amount: 0, description: 0, card: 0 }
 }
 
-export async function runCsvImport(
-  options: ImportOptions,
-): Promise<ImportSummary> {
+interface Prepared {
+  parsed: ParsedRow[]
+  keys: string[]
+  cutoff: string
+}
+
+/**
+ * The checks and the cutoff shared by the import and the category backfill:
+ * parse, header, account, every row valid, one matching card, cutoff, keys.
+ * Keys follow the whole file, so they do not depend on the cutoff or on any
+ * column other than date, amount and description.
+ */
+async function prepare(
+  options: Pick<
+    ImportOptions,
+    'db' | 'format' | 'text' | 'accountId' | 'cutoff'
+  >,
+): Promise<Prepared> {
   const { db, format, accountId } = options
 
   let table: string[][]
@@ -143,8 +162,14 @@ export async function runCsvImport(
       options.cutoff && options.cutoff < plaidDate ? options.cutoff : plaidDate
   }
 
-  // Keys follow the whole file, so they do not depend on the cutoff.
-  const keys = dedupeKeys(accountId, parsed)
+  return { parsed, keys: dedupeKeys(accountId, parsed), cutoff }
+}
+
+export async function runCsvImport(
+  options: ImportOptions,
+): Promise<ImportSummary> {
+  const { db, format, accountId } = options
+  const { parsed, keys, cutoff } = await prepare(options)
   const before = parsed
     .map((row, i) => ({ row, key: keys[i]! }))
     .filter((r) => r.row.date < cutoff)
@@ -210,7 +235,7 @@ export async function runCsvImport(
             amount: row.amount,
             description: row.description,
             merchant: null,
-            plaidCategory: null,
+            plaidCategory: row.plaidCategory,
             pending: false,
             source: 'csv' as const,
             externalId: null,
@@ -220,7 +245,7 @@ export async function runCsvImport(
               {
                 description: row.description,
                 merchant: null,
-                plaidCategory: null,
+                plaidCategory: row.plaidCategory,
               },
               row.cents,
             ),
@@ -271,4 +296,139 @@ export function formatImportSummary(s: ImportSummary): string[] {
 export function formatInvalid(invalid: Record<InvalidReason, number>): string {
   const total = Object.values(invalid).reduce((a, b) => a + b, 0)
   return `Invalid rows: ${total} (wrong column count ${invalid.columns}, date ${invalid.date}, amount ${invalid.amount}, description ${invalid.description}, card ${invalid.card})`
+}
+
+export interface BackfillOptions {
+  db: Database
+  format: ImportFormat
+  text: string
+  accountId: string
+  /** Write the updates. Without it nothing is written. */
+  apply: boolean
+  cutoff?: string
+}
+
+export interface BackfillSummary {
+  rowsRead: number
+  /** Dated on or after the cutoff: never imported, so not looked for. */
+  skippedCutoff: number
+  /** File rows matched to an imported row of this account. */
+  matched: number
+  /** Rows set (apply) or that would be set (dry run). */
+  updated: number
+  /** Matched rows whose bank category has no mapping: left as they are. */
+  noMapping: number
+  /** Matched rows that already had a plaid_category: never overwritten. */
+  alreadyCategorized: number
+  /** Rows before the cutoff with no imported row in the database. */
+  notFound: number
+  applied: boolean
+}
+
+/**
+ * Fill plaid_category on rows of this account already imported from a CSV.
+ * Only rows with source 'csv' and a null plaid_category are looked at; each is
+ * matched to a file row by dedupe key, and ONLY plaid_category is set (never
+ * the date, amount, description, category, flow type or anything else). It
+ * never inserts. The same checks and cutoff as the import apply.
+ */
+export async function runCategoryBackfill(
+  options: BackfillOptions,
+): Promise<BackfillSummary> {
+  const { db, accountId } = options
+  const { parsed, keys, cutoff } = await prepare(options)
+
+  // Keys are unique per file row (identical rows get an occurrence index).
+  const byKey = new Map<string, ParsedRow>()
+  let skippedCutoff = 0
+  parsed.forEach((row, i) => {
+    if (row.date >= cutoff) skippedCutoff += 1
+    else byKey.set(keys[i]!, row)
+  })
+
+  const loadMissing = async (conn: Pick<Database, 'select'>) =>
+    conn
+      .select({ id: transactions.id, key: transactions.dedupeKey })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.accountId, accountId),
+          eq(transactions.source, 'csv'),
+          isNull(transactions.plaidCategory),
+        ),
+      )
+
+  const plan = (rows: { id: string; key: string | null }[]) => {
+    const updates: { id: string; plaidCategory: string }[] = []
+    let noMapping = 0
+    for (const r of rows) {
+      const row = r.key ? byKey.get(r.key) : undefined
+      if (!row) continue
+      if (row.plaidCategory) {
+        updates.push({ id: r.id, plaidCategory: row.plaidCategory })
+      } else noMapping += 1
+    }
+    return { updates, noMapping }
+  }
+
+  const all = await db
+    .select({ key: transactions.dedupeKey })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.accountId, accountId),
+        eq(transactions.source, 'csv'),
+      ),
+    )
+  const stored = new Set(all.map((r) => r.key))
+  let notFound = 0
+  for (const key of byKey.keys()) if (!stored.has(key)) notFound += 1
+
+  const { updates, noMapping } = plan(await loadMissing(db))
+  const summary: BackfillSummary = {
+    rowsRead: parsed.length,
+    skippedCutoff,
+    matched: byKey.size - notFound,
+    updated: updates.length,
+    noMapping,
+    alreadyCategorized: byKey.size - notFound - updates.length - noMapping,
+    notFound,
+    applied: options.apply,
+  }
+  if (!options.apply || updates.length === 0) return summary
+
+  summary.updated = await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`import-csv:${accountId}`}))`,
+    )
+    // Look again under the lock: another run may have filled some.
+    const again = plan(await loadMissing(tx)).updates
+    let done = 0
+    for (const u of again) {
+      const result = await tx
+        .update(transactions)
+        .set({ plaidCategory: u.plaidCategory })
+        .where(
+          and(eq(transactions.id, u.id), isNull(transactions.plaidCategory)),
+        )
+        .returning({ id: transactions.id })
+      done += result.length
+    }
+    return done
+  })
+  return summary
+}
+
+/** Output lines for the backfill: counts only. */
+export function formatBackfillSummary(s: BackfillSummary): string[] {
+  return [
+    s.applied ? 'Applied.' : 'Dry run, nothing written. Add --apply to write.',
+    `Rows read: ${s.rowsRead}`,
+    `Skipped, on or after the cutoff: ${s.skippedCutoff}`,
+    `Matched to imported rows: ${s.matched}`,
+    s.applied ? `Updated: ${s.updated}` : `To update: ${s.updated}`,
+    `No mapping, left as they are: ${s.noMapping}`,
+    `Already had a category, left as they are: ${s.alreadyCategorized}`,
+    `Not found in the database: ${s.notFound}`,
+  ]
 }
