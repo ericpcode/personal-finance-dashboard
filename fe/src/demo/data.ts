@@ -86,6 +86,17 @@ const ACCOUNTS = [
     bucket: 'investments',
   },
   {
+    // A health savings account: "other investments", so the allocation donut
+    // has all four slices.
+    id: 'demo-hsa',
+    bankName: 'Demo Health Savings',
+    type: 'investment_other',
+    institution: 'Sample Benefits',
+    last4: '9999',
+    balance: 3000,
+    bucket: 'investments',
+  },
+  {
     id: 'demo-card',
     // A vague bank name, cleared up by an owner-chosen nickname.
     bankName: 'CREDIT CARD',
@@ -157,11 +168,13 @@ const LONG_DESCRIPTION =
   'DEMO VERY LONG MERCHANT DESCRIPTION WITH STORE NUMBER 000123 AND REFERENCE ' +
   'CODE ABCDEF123456 ONLINE PURCHASE ORDER 987654 FREE SHIPPING EXAMPLE ONLY'
 
-// cash 12500, investments 48000 (30000 liquid: brokerage and crypto, 18000
-// retirement, none other), credit_debt -4250 (two cards 750 + 500, a loan 3000).
-const END = { cash: 12500, investments: 48000, debt: -4250 }
-// Retirement's share of the investments, so the parts always add up.
-const RETIREMENT_SHARE = 0.375
+// cash 12500, investments 51000 (30000 liquid: brokerage and crypto, 18000
+// retirement, 3000 other: the health savings account), credit_debt -4250 (two
+// cards 750 + 500, a loan 3000).
+const END = { cash: 12500, investments: 51000, debt: -4250 }
+// Shares of the investments (18000 and 3000 of 51000), so the parts add up.
+const RETIREMENT_SHARE = { num: 6, den: 17 }
+const OTHER_SHARE = { num: 1, den: 17 }
 // Days from "today" until the demo card's payment is due (the other card has
 // no due day set). Relative to the demo's own today, so it never goes stale.
 const DEMO_DUE_IN_DAYS: Record<string, number> = { 'demo-card': 4 }
@@ -192,11 +205,15 @@ export function createDemoData(now: Date = new Date()) {
     })),
   }
 
-  // Retirement is a round amount, and liquid is what is left of the total, so
-  // liquid + retirement is exactly investments (the demo has no "other").
+  // Retirement and other are round amounts, and liquid is what is left of the
+  // total, so the three parts add up to exactly the investments.
+  const tens = (n: number) => Math.round(n / 10) * 10
   const totals = (cash: number, investments: number, debt: number) => {
-    const retirement = Math.round((investments * RETIREMENT_SHARE) / 10) * 10
-    const liquidInvestments = investments - retirement
+    const retirement = tens(
+      (investments * RETIREMENT_SHARE.num) / RETIREMENT_SHARE.den,
+    )
+    const other = tens((investments * OTHER_SHARE.num) / OTHER_SHARE.den)
+    const liquidInvestments = investments - retirement - other
     // Debt is negative; the card and loan owed are positive and add up to it.
     const owed = -debt
     const loanOwed =
@@ -208,7 +225,7 @@ export function createDemoData(now: Date = new Date()) {
       investments: money(investments),
       investments_liquid: money(liquidInvestments),
       investments_retirement: money(retirement),
-      investments_other: money(0),
+      investments_other: money(other),
       liquid_assets: money(cash + liquidInvestments),
       total_assets: money(cash + investments),
       credit_debt: money(debt),
@@ -246,7 +263,6 @@ export function createDemoData(now: Date = new Date()) {
 
   // Deterministic, gently wavy growth ending exactly at END (back = 0), in
   // round tens of dollars. Fake data: no randomness, so tests are stable.
-  const tens = (n: number) => Math.round(n / 10) * 10
   const history: NetWorthHistory = {
     from: daysAgo(HISTORY_DAYS - 1),
     to: today,

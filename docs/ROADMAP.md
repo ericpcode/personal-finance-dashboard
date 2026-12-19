@@ -13,7 +13,7 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [x] Daily scheduled sync and classify, with generic Discord alerts on failure
 - [x] Read API additions for filters: `GET /api/categories` and `uncategorized=true` on `/api/transactions`
 - [x] Dashboard shell: Tailwind and shadcn/ui, routing, token unlock screen, demo mode, and the net worth card
-- [x] Overview page: net worth history chart, this month vs last month, income vs spending, and top spending categories
+- [x] Overview page: net worth allocation donut (the net worth history chart is parked, not on the page), this month vs last month, income vs spending, and top spending categories
 
 ## Next
 
@@ -25,7 +25,7 @@ What is done and what is left. For how the database layer was built, see [DATABA
 - [ ] **Trades history page** (needs a `/api/trades` endpoint).
 - [x] **Spending page**: spending by category for any of the last 24 months or a whole year, ranked bars with subcategory drill-down, and links into the matching transactions.
 - [x] **Transactions page**: a filterable table (dates, account, category tree plus Uncategorized, type) with filters in the URL and "Load more" cursor paging.
-- [x] **Net worth history chart**: on the overview. It shows a "history builds daily" note until there are two days of snapshots.
+- [x] **Net worth history chart** (parked: kept and tested, but not shown on the overview now). It showed a "history builds daily" note until there are two days of snapshots.
 - [ ] **Editing in the UI**: change a transaction's category (recorded as manual), and manage categories and rules without SQL.
 - [ ] **AI chat tab**: tool definitions over the read API's query functions, Claude API with prepaid credits (start with the smaller model), capped results, and no account numbers or tokens ever sent to the model. See the chat model decision in ARCHITECTURE.md.
 - [ ] Optional later: budgets, recurring and subscription detection, investment allocation and performance views.
