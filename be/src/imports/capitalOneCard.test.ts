@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
+import { parsePlaidCategory } from '../finance/plaidCategory.js'
 import {
+  CAPITAL_ONE_CATEGORIES,
   CAPITAL_ONE_HEADER,
   capitalOneCard,
+  mapCapitalOneCategory,
   parseCsvDate,
 } from './capitalOneCard.js'
+import { dedupeKey } from './dedupe.js'
 
 // Fields: transaction date, posted date, card no., description, category, debit, credit.
 const row = (over: Partial<Record<number, string>> = {}) => {
@@ -181,11 +185,13 @@ describe('parseRow: the other fields', () => {
     })
   })
 
-  it('ignores the bank category column', () => {
-    const a = parse(row({ 4: 'Dining' }))
-    const b = parse(row({ 4: 'Anything else at all' }))
-    expect(a).toEqual(b)
-    expect(JSON.stringify(a)).not.toContain('Dining')
+  it('takes the bank category only through the fixed map', () => {
+    expect(parse(row({ 4: 'Dining' }))).toMatchObject({
+      row: { plaidCategory: 'FOOD_AND_DRINK > FOOD_AND_DRINK_RESTAURANT' },
+    })
+    const unknown = parse(row({ 4: 'Anything else at all' }))
+    expect(unknown).toMatchObject({ ok: true, row: { plaidCategory: null } })
+    expect(JSON.stringify(unknown)).not.toContain('Anything')
   })
 
   it('refuses a row with the wrong number of columns', () => {
@@ -197,5 +203,90 @@ describe('parseRow: the other fields', () => {
   it('the reason never holds file content', () => {
     const result = parse(row({ 3: 'SECRET MERCHANT', 5: 'SECRET AMOUNT' }))
     expect(JSON.stringify(result)).not.toContain('SECRET')
+  })
+})
+
+describe('the category map', () => {
+  const EXPECTED: Record<string, string> = {
+    Dining: 'FOOD_AND_DRINK > FOOD_AND_DRINK_RESTAURANT',
+    Merchandise:
+      'GENERAL_MERCHANDISE > GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE',
+    'Gas/Automotive': 'TRANSPORTATION > TRANSPORTATION_GAS',
+    Airfare: 'TRAVEL > TRAVEL_FLIGHTS',
+    'Other Travel': 'TRAVEL > TRAVEL_OTHER_TRAVEL',
+    'Car Rental': 'TRAVEL > TRAVEL_RENTAL_CARS',
+    'Health Care': 'MEDICAL > MEDICAL_OTHER_MEDICAL',
+    Internet: 'RENT_AND_UTILITIES > RENT_AND_UTILITIES_INTERNET_AND_CABLE',
+    Entertainment: 'ENTERTAINMENT > ENTERTAINMENT_OTHER_ENTERTAINMENT',
+    'Fee/Interest Charge': 'BANK_FEES > BANK_FEES_INTEREST_CHARGE',
+    'Other Services':
+      'GENERAL_SERVICES > GENERAL_SERVICES_OTHER_GENERAL_SERVICES',
+  }
+
+  it.each(Object.entries(EXPECTED))('maps %s', (name, code) => {
+    expect(mapCapitalOneCategory(name)).toBe(code)
+    expect(mapCapitalOneCategory(`  ${name} `)).toBe(code) // trimmed
+    expect(parse(row({ 4: name }))).toMatchObject({
+      row: { plaidCategory: code },
+    })
+  })
+
+  it('has exactly these names', () => {
+    expect(CAPITAL_ONE_CATEGORIES).toEqual(EXPECTED)
+  })
+
+  it('Payment/Credit, unknown names and an empty column map to null', () => {
+    for (const name of [
+      'Payment/Credit',
+      'payment/credit',
+      'dining', // exact names only
+      'Unknown',
+      '',
+      '   ',
+      'constructor',
+      'toString',
+      '__proto__',
+    ]) {
+      expect(mapCapitalOneCategory(name), name).toBeNull()
+    }
+    expect(parse(row({ 4: 'Payment/Credit' }))).toMatchObject({
+      ok: true,
+      row: { plaidCategory: null },
+    })
+  })
+
+  it('every code is "PRIMARY > DETAILED" with the detailed code under that primary', () => {
+    for (const code of Object.values(CAPITAL_ONE_CATEGORIES)) {
+      const [primary, detailed] = code.split(' > ')
+      expect(primary).toMatch(/^[A-Z_]+$/)
+      expect(detailed!.startsWith(`${primary}_`), code).toBe(true)
+    }
+  })
+
+  it('no code is a transfer, loan payment or income code', () => {
+    for (const code of Object.values(CAPITAL_ONE_CATEGORIES)) {
+      expect(code).not.toMatch(/TRANSFER_|LOAN_PAYMENTS|INCOME/)
+      const primary = parsePlaidCategory(code)?.primary
+      expect([
+        'TRANSFER_IN',
+        'TRANSFER_OUT',
+        'LOAN_PAYMENTS',
+        'INCOME',
+      ]).not.toContain(primary)
+    }
+  })
+
+  it('does not change the description or amount, and the key ignores it', () => {
+    const a = parse(row({ 4: 'Dining' }))
+    const b = parse(row({ 4: 'Airfare' }))
+    if (!a.ok || !b.ok) throw new Error('rows should parse')
+    expect({ ...a.row, plaidCategory: null }).toEqual({
+      ...b.row,
+      plaidCategory: null,
+    })
+    const id = '00000000-0000-4000-8000-000000000001'
+    expect(dedupeKey(id, a.row.date, a.row.cents, a.row.description, 0)).toBe(
+      dedupeKey(id, b.row.date, b.row.cents, b.row.description, 0),
+    )
   })
 })

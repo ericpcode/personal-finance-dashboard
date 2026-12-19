@@ -13,9 +13,11 @@ import { createDb } from '../src/db/client.js'
 import { capitalOneCard } from '../src/imports/capitalOneCard.js'
 import { MAX_BYTES, parseArgs, USAGE } from '../src/jobs/importCsvArgs.js'
 import {
+  formatBackfillSummary,
   formatImportSummary,
   formatInvalid,
   ImportRefusal,
+  runCategoryBackfill,
   runCsvImport,
 } from '../src/jobs/importCsv.js'
 import { SafeError } from './plaidTokenLoader.js'
@@ -39,15 +41,18 @@ async function main(): Promise<number> {
   requireDatabaseUrl(loadEnv())
   const { db, pool } = createDb()
   try {
-    const summary = await runCsvImport({
+    const options = {
       db,
       format: capitalOneCard,
       text,
       accountId: args.accountId,
       apply: args.apply,
       cutoff: args.cutoff,
-    })
-    for (const line of formatImportSummary(summary)) console.log(line)
+    }
+    const lines = args.backfillCategories
+      ? formatBackfillSummary(await runCategoryBackfill(options))
+      : formatImportSummary(await runCsvImport(options))
+    for (const line of lines) console.log(line)
     return 0
   } catch (error) {
     if (error instanceof ImportRefusal) {

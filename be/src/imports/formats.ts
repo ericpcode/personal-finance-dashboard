@@ -17,6 +17,11 @@ export interface ParsedRow {
   /** Signed integer cents of `amount`. */
   cents: number
   description: string
+  /**
+   * The Plaid category ("PRIMARY > DETAILED") the bank's own category maps
+   * to, or null. The classifier turns it into a category.
+   */
+  plaidCategory: string | null
   /** Last four digits of the card number in the row. */
   cardLast4: string
 }
