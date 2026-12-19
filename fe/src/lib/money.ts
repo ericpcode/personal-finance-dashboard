@@ -22,6 +22,14 @@ export function isMoneyString(value: string): boolean {
   return MONEY.test(value)
 }
 
+/** True if the string is a decimal whose value is zero ("0.00", "-0.00"). */
+export function isZeroMoney(value: string): boolean {
+  const match = MONEY.exec(value)
+  if (!match) return false
+  const [, , whole, fraction = ''] = match
+  return /^0+$/.test(whole) && /^0*$/.test(fraction)
+}
+
 /** "-12360.00" becomes "-$12,360.00". Anything that is not a decimal becomes "—". */
 export function formatMoney(value: string): string {
   const match = MONEY.exec(value)

@@ -414,6 +414,40 @@ async function netWorthCard(text: string) {
   return within(card).findByText(text)
 }
 
+describe('demo investment split', () => {
+  const client = createDemoClient(new Date(2026, 5, 15))
+  // Exact integer cents from the money strings (test code only).
+  const cents = (v: string) => BigInt(v.replace('.', ''))
+
+  it('the parts add up to the investments total, today and every day', async () => {
+    const now = await client.getNetWorth()
+    const history = await client.getNetWorthHistory()
+    for (const t of [now, ...history.points]) {
+      expect(
+        cents(t.investments_liquid) +
+          cents(t.investments_retirement) +
+          cents(t.investments_other),
+      ).toBe(cents(t.investments))
+      expect(cents(t.liquid_assets)).toBe(
+        cents(t.cash) + cents(t.investments_liquid),
+      )
+      // The old field keeps its meaning: cash after debt.
+      expect(cents(t.liquid)).toBe(cents(t.cash) + cents(t.credit_debt))
+    }
+  })
+
+  it('splits the demo accounts the way the card says', async () => {
+    const now = await client.getNetWorth()
+    expect(now).toMatchObject({
+      investments: '48000.00',
+      investments_liquid: '30000.00',
+      investments_retirement: '18000.00',
+      investments_other: '0.00',
+      liquid_assets: '42500.00',
+    })
+  })
+})
+
 describe('demo mode', () => {
   it('makes zero network calls and shows the demo banner', async () => {
     const fetchMock = mockFetch(() => {
@@ -429,6 +463,12 @@ describe('demo mode', () => {
     ).toBeInTheDocument()
     // Fake net worth (whole-dollar demo constants) renders through the real card.
     expect(await netWorthCard('$56,250.00')).toBeInTheDocument()
+    // The split shows in the demo too: Liquid (cash + brokerage + crypto) and
+    // Retirement, and no "Other investments" row because it is zero.
+    const card = screen.getByRole('region', { name: 'Net worth' })
+    expect(within(card).getByText('$42,500.00')).toBeVisible()
+    expect(within(card).getAllByText('$18,000.00').length).toBeGreaterThan(0)
+    expect(within(card).queryByText('Other investments')).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
     expect(window.sessionStorage.getItem(TOKEN_KEY)).toBeNull()
     expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull()

@@ -109,7 +109,7 @@ describe('Net worth history card', () => {
     expect(option.series.map((s) => s.name)).toEqual([
       'Net worth',
       'Cash',
-      'Investments (not liquid)',
+      'Investments (total)',
     ])
     expect(option.series[0].showSymbol).toBe(true)
   })

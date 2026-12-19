@@ -256,10 +256,11 @@ describe('Holdings page: balance', () => {
     expect(within(g).getByText('$1,610.00')).toBeVisible()
   })
 
-  it('says investments are not liquid', async () => {
+  it('says these accounts are not cash, without calling them all illiquid', async () => {
     fakeApi()
     open()
-    expect(await screen.findByText(/Investments are not liquid/)).toBeVisible()
+    expect(await screen.findByText(/They are not cash/)).toBeVisible()
+    expect(screen.queryByText(/not liquid/i)).toBeNull()
   })
 })
 

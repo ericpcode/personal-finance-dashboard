@@ -25,7 +25,7 @@ Status: the schema, data loading, Plaid sync, classification, encrypted backups,
 | Table | Purpose |
 | --- | --- |
 | `institutions` | Banks and brokerages. `source` is `plaid` or `manual`. |
-| `accounts` | Checking, savings, credit, loan, brokerage, retirement, crypto, other. Stores only the last four digits. `plaid_account_id` is unique and nullable. `name` is the bank's name (the Plaid sync overwrites it); `nickname` is optional and yours (the sync never touches it). |
+| `accounts` | Checking, savings, credit, loan, brokerage, retirement, crypto, investment_other (HSA, 529, annuities, unrecognised investment subtypes), other. Stores only the last four digits. `plaid_account_id` is unique and nullable. `name` is the bank's name (the Plaid sync overwrites it); `nickname` is optional and yours (the sync never touches it). |
 | `transactions` | Bank and card activity. Unique on `(account_id, external_id)` where set. Has `flow_type`, `transfer_pair_id`, `category_id`, `category_source` (`plaid` / `rule` / `manual`), `dedupe_key`, `pending`. |
 | `categories` | Category tree (`parent_id`). |
 | `category_rules` | User-defined rules, applied in ascending `priority`; first match wins. Match on description or merchant (`contains` / `equals` / `regex`), optional account and signed amount range, optional `flow_type` override. |

@@ -19,6 +19,7 @@ export type AccountTypeValue =
   | 'brokerage'
   | 'retirement'
   | 'crypto'
+  | 'investment_other'
   | 'other'
 
 /** Plaid decimal number to integer cents. */
@@ -41,28 +42,70 @@ export function balanceAmount(plaidType: string, current: number): string {
   return centsToMoneyString(isDebt ? -cents : cents)
 }
 
+/**
+ * Plaid's investment subtypes, in three closed lists (the strings are Plaid's
+ * documented ones, lower-cased). An investment account is
+ *   retirement  if its subtype is in RETIREMENT_SUBTYPES,
+ *   crypto      for the two crypto subtypes,
+ *   brokerage   if it is in LIQUID_SUBTYPES (the dashboard's "liquid"),
+ *   investment_other  for everything else, including a missing subtype and
+ *               any string not listed here. Nothing unrecognised is ever
+ *               counted as liquid or as retirement.
+ * "Rollover IRA" is not a Plaid subtype (Plaid reports it as "ira"); it is
+ * listed anyway in case a provider sends it.
+ */
 const RETIREMENT_SUBTYPES = new Set([
   '401a',
   '401k',
   '403b',
   '457b',
   'ira',
+  'rollover ira',
   'roth',
   'roth 401k',
+  'roth 403b',
+  'roth 457b',
+  'roth pension',
+  'roth profit sharing plan',
+  'roth thrift savings plan',
+  'thrift savings plan',
   'sep ira',
   'simple ira',
   'sarsep',
   'keogh',
   'pension',
-  'retirement',
   'profit sharing plan',
-  'thrift savings plan',
+  'retirement',
+  // Canada and the UK: registered retirement accounts.
+  'lif',
+  'lira',
+  'lrif',
+  'lrsp',
+  'prif',
+  'rlif',
+  'rrif',
+  'rrsp',
+  'sipp',
+])
+
+const CRYPTO_SUBTYPES = new Set(['crypto exchange', 'non-custodial wallet'])
+
+const LIQUID_SUBTYPES = new Set([
+  'brokerage',
   'non-taxable brokerage account',
+  'mutual fund',
+  'stock plan',
+  'ugma',
+  'utma',
 ])
 
 const SAVINGS_SUBTYPES = new Set(['savings', 'money market', 'cd', 'hsa'])
 
-/** Map Plaid type/subtype to our account_type enum. Unknown maps to other. */
+/**
+ * Map Plaid type/subtype to our account_type enum. An unknown Plaid type maps
+ * to other (not counted); an unknown investment subtype to investment_other
+ * (counted, but neither liquid nor retirement).
+ */
 export function mapAccountType(
   type: string,
   subtype: string | null | undefined,
@@ -77,9 +120,10 @@ export function mapAccountType(
       return 'loan'
     case 'investment':
     case 'brokerage':
-      if (sub === 'crypto exchange') return 'crypto'
+      if (CRYPTO_SUBTYPES.has(sub)) return 'crypto'
       if (RETIREMENT_SUBTYPES.has(sub)) return 'retirement'
-      return 'brokerage'
+      if (LIQUID_SUBTYPES.has(sub)) return 'brokerage'
+      return 'investment_other'
     default:
       return 'other'
   }

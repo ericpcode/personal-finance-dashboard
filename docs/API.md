@@ -87,16 +87,29 @@ Mirror this contract rather than parsing messages. Show the fixed message and th
 
 ## Net worth mapping
 
-| Bucket        | Account types                       | Notes                                      |
-| ------------- | ----------------------------------- | ------------------------------------------ |
-| `cash`        | `checking`, `savings`               | Savings includes money market, CD, and HSA |
-| `investments` | `brokerage`, `retirement`, `crypto` | Latest balance snapshot                    |
-| `credit_debt` | `credit`, `loan`                    | Negative                                   |
-| `excluded`    | `other`                             | Listed in the breakdown, never counted     |
+| Bucket        | Account types                                           | Notes                                           |
+| ------------- | ------------------------------------------------------- | ----------------------------------------------- |
+| `cash`        | `checking`, `savings`                                   | Savings includes money market, CD, and HSA      |
+| `investments` | `brokerage`, `crypto`, `retirement`, `investment_other` | Latest balance snapshot; split three ways below |
+| `credit_debt` | `credit`, `loan`                                        | Negative                                        |
+| `excluded`    | `other`                                                 | Listed in the breakdown, never counted          |
 
 - `total_assets = cash + investments`
 - `net_worth = total_assets + credit_debt`
-- `liquid = cash + credit_debt`
+- `liquid = cash + credit_debt` (**cash after debt**; unchanged, and not the same as `liquid_assets`)
+
+Investments are split into three parts, and the parts always add up to `investments`, to the cent:
+
+| Field                    | Account types         | What it holds                                               |
+| ------------------------ | --------------------- | ----------------------------------------------------------- |
+| `investments_liquid`     | `brokerage`, `crypto` | Brokerage, crypto, mutual funds: can be sold, not cash      |
+| `investments_retirement` | `retirement`          | 401(k), IRA, Roth, pension and similar                      |
+| `investments_other`      | `investment_other`    | HSA, 529, annuities, and any subtype that is not recognised |
+
+- `investments = investments_liquid + investments_retirement + investments_other`
+- `liquid_assets = cash + investments_liquid` (no debt taken off)
+
+Plaid's subtype decides the account type at import (`be/src/plaid/mapping.ts`, a closed list; only the resulting type is stored). A missing or unrecognised investment subtype becomes `investment_other`, so nothing unknown is counted as liquid or retirement. An HSA at a bank (a depository account) is still `savings`. After this mapping changed, existing accounts take their new type on the next `sync:plaid`.
 
 Each account's balance is its **latest balance snapshot** on or before the date. **Investment accounts use the snapshot, not holdings:** Plaid's balance for an investment account already includes its cash, and Plaid also lists that cash as a holding, so adding holdings value would count it twice. `holdings_value` is shown beside the balance for comparison and is never added.
 
@@ -177,6 +190,10 @@ Names and ids only: no counts, amounts, or rule patterns. `parent_id` is `null` 
 {
   "cash": "15600.00",
   "investments": "21610.00",
+  "investments_liquid": "1610.00",
+  "investments_retirement": "20000.00",
+  "investments_other": "0.00",
+  "liquid_assets": "17210.00",
   "total_assets": "37210.00",
   "credit_debt": "-12360.00",
   "net_worth": "24850.00",

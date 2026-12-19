@@ -60,7 +60,7 @@ export function NetWorthHistoryCard() {
           />
           <ChartDataTable
             caption="Net worth history by day"
-            headers={['Date', 'Net worth', 'Cash', 'Investments (not liquid)']}
+            headers={['Date', 'Net worth', 'Cash', 'Investments (total)']}
             rows={points.map((p) => [
               formatDate(p.date),
               formatMoney(p.net_worth),
@@ -77,7 +77,7 @@ export function NetWorthHistoryCard() {
     <CardShell
       id="history-title"
       title="Net worth history"
-      description="Investments are not liquid."
+      description="Investments are the total of liquid, retirement and other investments."
     >
       <div className="mb-4">
         <RangeSelector value={range} onChange={setRange} />

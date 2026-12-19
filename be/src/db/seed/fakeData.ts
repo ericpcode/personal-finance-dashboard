@@ -56,6 +56,11 @@ export const FAKE = {
   netWorthOnLastDay: {
     cash: '15600.00',
     investments: '21610.00',
+    // The brokerage account is liquid, the Roth is retirement, none is other.
+    investments_liquid: '1610.00',
+    investments_retirement: '20000.00',
+    investments_other: '0.00',
+    liquid_assets: '17210.00',
     total_assets: '37210.00',
     credit_debt: '-12360.00',
     net_worth: '24850.00',

@@ -29,12 +29,12 @@ const hover = (option: Option, dataIndex: number) =>
 describe('historyOption', () => {
   const points = historyFixture(3).points
 
-  it('has net worth, cash, and investments (labeled not liquid)', () => {
+  it('has net worth, cash, and total investments', () => {
     const option = as(historyOption(points, LIGHT_PALETTE))
     expect(option.series.map((s) => s.name)).toEqual([
       'Net worth',
       'Cash',
-      'Investments (not liquid)',
+      'Investments (total)',
     ])
     expect(option.series.every((s) => s.type === 'line')).toBe(true)
   })
@@ -81,7 +81,7 @@ describe('historyOption', () => {
     const text = hover(option, 0)
     expect(text).toContain('Net worth: $9,007,199,254,740,993.10')
     expect(text).toContain('Cash: -$5.00')
-    expect(text).toContain('Investments (not liquid): $2,500.00')
+    expect(text).toContain('Investments (total): $2,500.00')
     expect(text).toContain('Jun 13, 2026')
   })
 
