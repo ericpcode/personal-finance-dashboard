@@ -92,7 +92,12 @@ const netWorthTotals = {
   /** cash + investments_liquid. */
   liquid_assets: money,
   total_assets: money,
+  /** Credit cards plus loans; negative when owed. Unchanged. */
   credit_debt: money,
+  /** Owed on credit cards (positive = owed, negative = overpaid in total). */
+  credit_card_owed: money,
+  /** Owed on loans. credit_card_owed + loan_owed = -credit_debt. */
+  loan_owed: money,
   net_worth: money,
   /** Cash after debt (cash + credit_debt). */
   liquid: money,
@@ -101,6 +106,8 @@ const netWorthTotals = {
 export const netWorthSchema = z.object({
   ...netWorthTotals,
   as_of: isoDate.nullable(),
+  /** Newest snapshot date among the credit cards; null if there are none. */
+  credit_card_as_of: isoDate.nullable(),
   accounts: z.array(netWorthAccountSchema),
 })
 

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { daysBetween } from '../../config/time.js'
 import {
   bucketForAccountType,
+  debtClassForAccountType,
   type NetWorthBucket,
   type NetWorthTotals,
   totalsFromBalances,
@@ -29,6 +30,12 @@ export interface NetWorthAccount extends BreakdownRow {
 export interface NetWorth extends NetWorthTotals {
   /** Newest snapshot date counted, or null if there are no snapshots. */
   as_of: string | null
+  /**
+   * Newest snapshot date among the counted credit cards (the date of the
+   * latest sync that updated one), or null if there are none. A date only:
+   * snapshots keep no time of day.
+   */
+  credit_card_as_of: string | null
   accounts: NetWorthAccount[]
 }
 
@@ -80,9 +87,16 @@ export async function getNetWorth(
     (max, r) => (max === null || r.as_of > max ? r.as_of : max),
     null,
   )
+  const cardAsOf = result
+    .filter((r) => debtClassForAccountType(r.type) === 'credit_card')
+    .reduce<string | null>(
+      (max, r) => (max === null || r.as_of > max ? r.as_of : max),
+      null,
+    )
   return {
     ...totalsFromBalances(result),
     as_of: asOf,
+    credit_card_as_of: cardAsOf,
     accounts: result.map((r) => ({
       ...r,
       bucket: bucketForAccountType(r.type),

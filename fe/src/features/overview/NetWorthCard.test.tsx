@@ -37,7 +37,9 @@ describe('NetWorthCard', () => {
     expect(row('Cash')).toContain('$1,000.00')
     expect(row('Investments')).toContain('$2,500.00')
     expect(row('Total assets')).toContain('$3,500.00')
-    expect(row('Credit debt')).toContain('-$400.00')
+    expect(row('Credit card balance owed')).toContain('$250.00')
+    expect(row('Loans owed')).toContain('$150.00')
+    expect(view.queryByText('Credit debt')).toBeNull()
     expect(row('Cash after debt')).toContain('$600.00')
     expect(view.getByText('Assets')).toBeInTheDocument()
     expect(view.queryByText(/Not liquid/)).toBeNull()
@@ -101,6 +103,80 @@ describe('NetWorthCard', () => {
       expect(within(card()).getByText('Liquid investments')).toBeVisible()
       unmount()
     }
+  })
+
+  it('shows what is owed on cards as a positive figure, with the date from the data', async () => {
+    mockFetch(() =>
+      jsonResponse({
+        ...netWorthFixture,
+        credit_card_owed: '1234.56',
+        credit_card_as_of: '2031-02-03',
+      }),
+    )
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    const view = within(card())
+    const row = view
+      .getByText('Credit card balance owed', { selector: 'dt span' })
+      .closest('div')!
+    expect(row.textContent).toContain('$1,234.56')
+    expect(row.textContent).not.toContain('-$')
+    // The date is formatted from the response, never fixed in the page.
+    expect(row.textContent).toContain('Current balance as of Feb 3, 2031')
+  })
+
+  it('shows loans on their own row, and hides it when there are none', async () => {
+    mockFetch(() => jsonResponse({ ...netWorthFixture, loan_owed: '0.00' }))
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    expect(within(card()).queryByText('Loans owed')).toBeNull()
+    expect(within(card()).getByText('Credit card balance owed')).toBeVisible()
+  })
+
+  it('shows a net credit as a negative figure with an overpaid label', async () => {
+    mockFetch(() =>
+      jsonResponse({ ...netWorthFixture, credit_card_owed: '-30.00' }),
+    )
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    const view = within(card())
+    const row = view
+      .getByText('Credit card balance (overpaid)', { selector: 'dt span' })
+      .closest('div')!
+    expect(row.textContent).toContain('-$30.00')
+    expect(row.textContent).toContain('You have a net credit')
+    expect(view.queryByText('Credit card balance owed')).toBeNull()
+  })
+
+  it('says there are no credit cards, with no date, when there are none', async () => {
+    mockFetch(() =>
+      jsonResponse({
+        ...netWorthFixture,
+        credit_card_owed: '0.00',
+        credit_card_as_of: null,
+      }),
+    )
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    const row = within(card())
+      .getByText('Credit card balance owed', { selector: 'dt span' })
+      .closest('div')!
+    expect(row.textContent).toContain('No credit cards')
+    expect(row.textContent).toContain('$0.00')
+    expect(row.textContent).not.toMatch(/as of/i)
+  })
+
+  it('treats a zero-balance card as owing nothing, with its date', async () => {
+    mockFetch(() =>
+      jsonResponse({ ...netWorthFixture, credit_card_owed: '0.00' }),
+    )
+    renderApp({ token: TOKEN })
+    await screen.findByText('$3,100.00')
+    const row = within(card())
+      .getByText('Credit card balance owed', { selector: 'dt span' })
+      .closest('div')!
+    expect(row.textContent).toContain('$0.00')
+    expect(row.textContent).toContain('as of')
   })
 
   it('keeps the old liquid number, now labelled Cash after debt', async () => {

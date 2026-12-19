@@ -152,6 +152,9 @@ const LONG_DESCRIPTION =
 const END = { cash: 12500, investments: 48000, debt: -4250 }
 // Retirement's share of the investments, so the parts always add up.
 const RETIREMENT_SHARE = 0.375
+// The loan's share of the debt (3000 of 4250), so card + loan is the total.
+const LOAN_SHARE_NUMERATOR = 12
+const LOAN_SHARE_DENOMINATOR = 17
 // A year of daily history, so the 30/90/365-day ranges all have data.
 const HISTORY_DAYS = 365
 
@@ -181,6 +184,12 @@ export function createDemoData(now: Date = new Date()) {
   const totals = (cash: number, investments: number, debt: number) => {
     const retirement = Math.round((investments * RETIREMENT_SHARE) / 10) * 10
     const liquidInvestments = investments - retirement
+    // Debt is negative; the card and loan owed are positive and add up to it.
+    const owed = -debt
+    const loanOwed =
+      Math.round((owed * LOAN_SHARE_NUMERATOR) / LOAN_SHARE_DENOMINATOR / 10) *
+      10
+    const cardOwed = owed - loanOwed
     return {
       cash: money(cash),
       investments: money(investments),
@@ -190,6 +199,8 @@ export function createDemoData(now: Date = new Date()) {
       liquid_assets: money(cash + liquidInvestments),
       total_assets: money(cash + investments),
       credit_debt: money(debt),
+      credit_card_owed: money(cardOwed),
+      loan_owed: money(loanOwed),
       net_worth: money(cash + investments + debt),
       liquid: money(cash + debt),
     }
@@ -198,6 +209,7 @@ export function createDemoData(now: Date = new Date()) {
   const netWorth: NetWorth = {
     ...totals(END.cash, END.investments, END.debt),
     as_of: today,
+    credit_card_as_of: today,
     accounts: ACCOUNTS.map((a) => ({
       id: a.id,
       name: displayName(a),

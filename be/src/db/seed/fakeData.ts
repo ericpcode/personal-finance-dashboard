@@ -63,6 +63,9 @@ export const FAKE = {
     liquid_assets: '17210.00',
     total_assets: '37210.00',
     credit_debt: '-12360.00',
+    // The fake card owes 360.00 and the fake auto loan 12000.00.
+    credit_card_owed: '360.00',
+    loan_owed: '12000.00',
     net_worth: '24850.00',
     liquid: '3240.00',
   },
