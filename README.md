@@ -38,6 +38,8 @@ flowchart LR
 
 **Overview**: net worth with cash, liquid investments, retirement, and debt shown separately; credit cards owed with payment due dates; an allocation donut; this month against last month; income against spending for up to 12 months; top spending categories.
 
+**Cash**: checking and savings balances with a total that matches the Overview, money in against money out for up to 12 months, and credit card balances owed in due-date order against cash on hand, including cash after paying all card balances.
+
 **Transactions**: a filterable table (dates, account, category, type) with pending, refund, and transfer labels, cursor paging, and filters kept in the URL.
 
 **Spending**: spending by category for a month or a whole year, with drill-down into subcategories and links to the matching transactions.

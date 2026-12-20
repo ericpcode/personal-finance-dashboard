@@ -10,6 +10,7 @@ import { ThemeProvider } from '@/theme/ThemeProvider.tsx'
 import { TOKEN_KEY } from '@/lib/storage.ts'
 import {
   accountsFixture,
+  cashFixture,
   historyFixture,
   jsonResponse,
   netWorthFixture,
@@ -54,7 +55,10 @@ export function renderApp(options: { route?: string; token?: string } = {}) {
 
 type Route = unknown | ((url: string) => Response)
 type Routes = Partial<
-  Record<'accounts' | 'netWorth' | 'history' | 'summary' | 'spending', Route>
+  Record<
+    'accounts' | 'cash' | 'netWorth' | 'history' | 'summary' | 'spending',
+    Route
+  >
 >
 
 /**
@@ -68,6 +72,7 @@ export function mockApi(routes: Routes = {}) {
     ['/api/summary/monthly', 'summary', summaryFixture],
     ['/api/spending/categories', 'spending', spendingFixture],
     ['/api/accounts', 'accounts', accountsFixture],
+    ['/api/cash', 'cash', cashFixture],
   ]
   return mockFetch((url) => {
     const path = url.split('?')[0]

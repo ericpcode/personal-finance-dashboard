@@ -12,7 +12,13 @@ describe('AppShell', () => {
     renderApp({ token: TOKEN })
     const nav = await screen.findByRole('navigation', { name: 'Main' })
 
-    for (const name of ['Overview', 'Transactions', 'Spending', 'Holdings']) {
+    for (const name of [
+      'Overview',
+      'Cash',
+      'Transactions',
+      'Spending',
+      'Holdings',
+    ]) {
       expect(within(nav).getByRole('link', { name })).toBeInTheDocument()
     }
     expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute(

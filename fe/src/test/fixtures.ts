@@ -1,4 +1,5 @@
 import type {
+  Cash,
   MonthlySummary,
   NetWorth,
   NetWorthHistory,
@@ -51,6 +52,63 @@ export const netWorthFixture: NetWorth = {
       owed: '250.00',
       next_due_date: '2026-06-18',
       days_until_due: 3,
+    },
+  ],
+}
+
+/**
+ * Clearly fake values, shaped like GET /api/cash and consistent with
+ * netWorthFixture: the same cash, the same checking account, and its one card.
+ * A second card with no due day and a third due later show the ordering.
+ */
+export const cashFixture: Cash = {
+  as_of: '2026-06-15',
+  cash: netWorthFixture.cash,
+  accounts: [
+    {
+      id: 'test-account-1',
+      name: 'Test Checking',
+      institution: 'Test Bank',
+      type: 'checking',
+      last4: '0000',
+      balance: '1000.00',
+      as_of: '2026-06-15',
+      stale: false,
+      first_transaction_date: '2026-03-02',
+    },
+  ],
+  cards_owed_total: '1250.10',
+  cash_after_cards: '-250.10',
+  bills: [
+    {
+      id: 'test-card-1',
+      name: 'Test Card',
+      institution: 'Test Card Co',
+      last4: '1111',
+      owed: '250.00',
+      next_due_date: '2026-06-18',
+      days_until_due: 3,
+      cash_after: '750.00',
+    },
+    {
+      id: 'test-card-3',
+      name: 'Test Later Card',
+      institution: 'Test Card Co',
+      last4: '3333',
+      owed: '900.05',
+      next_due_date: '2026-07-01',
+      days_until_due: 16,
+      cash_after: '-150.05',
+    },
+    {
+      id: 'test-card-2',
+      name: 'Test No Day Card',
+      institution: 'Test Credit Union',
+      last4: null,
+      owed: '100.05',
+      next_due_date: null,
+      days_until_due: null,
+      cash_after: '-250.10',
     },
   ],
 }

@@ -109,6 +109,15 @@ export function useCategories() {
   })
 }
 
+/** Today's cash accounts and card balances owed (the backend decides "today"). */
+export function useCash() {
+  const client = useApi()
+  return useQuery({
+    queryKey: ['cash'],
+    queryFn: () => client.getCash(),
+  })
+}
+
 /** Each account's latest holdings. */
 export function useHoldings() {
   const client = useApi()

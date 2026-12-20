@@ -19,6 +19,7 @@ import {
 } from '@/lib/time.ts'
 import type {
   AccountsResponse,
+  Cash,
   CategoriesResponse,
   Holdings,
   MonthlySummary,
@@ -596,6 +597,57 @@ export function createDemoData(now: Date = new Date()) {
   const btcPriceAt = minutesAgo(15)
   const ethPriceAt = minutesAgo(20)
 
+  // The Cash tab: the same cash accounts and total as netWorth, and the cards
+  // that owe something in due-date order (no due day last). The running
+  // amounts are whole-dollar authoring arithmetic, like the totals above.
+  const firstDate = (accountId: string): string | null =>
+    transactions
+      .filter((t) => t.account_id === accountId && !t.pending)
+      .reduce<string | null>(
+        (min, t) => (min === null || t.date < min ? t.date : min),
+        null,
+      )
+  const owingCards = ACCOUNTS.filter(
+    (a) => a.type === 'credit' && a.balance < 0,
+  ).sort(
+    (a, b) =>
+      (DEMO_DUE_IN_DAYS[a.id] ?? Number.MAX_SAFE_INTEGER) -
+      (DEMO_DUE_IN_DAYS[b.id] ?? Number.MAX_SAFE_INTEGER),
+  )
+  let cashLeft = END.cash
+  const bills: Cash['bills'] = owingCards.map((a) => {
+    cashLeft += a.balance
+    const days = DEMO_DUE_IN_DAYS[a.id]
+    return {
+      id: a.id,
+      name: displayName(a),
+      institution: a.institution,
+      last4: a.last4,
+      owed: money(-a.balance),
+      next_due_date: days === undefined ? null : addDays(today, days),
+      days_until_due: days ?? null,
+      cash_after: money(cashLeft),
+    }
+  })
+  const cash: Cash = {
+    as_of: today,
+    cash: netWorth.cash,
+    accounts: ACCOUNTS.filter((a) => a.bucket === 'cash').map((a) => ({
+      id: a.id,
+      name: displayName(a),
+      institution: a.institution,
+      type: a.type,
+      last4: a.last4,
+      balance: money(a.balance),
+      as_of: today,
+      stale: false,
+      first_transaction_date: firstDate(a.id),
+    })),
+    cards_owed_total: money(END.cash - cashLeft),
+    cash_after_cards: money(cashLeft),
+    bills,
+  }
+
   const holdings: Holdings = {
     total_market_value: '45953.70',
     accounts: [
@@ -726,6 +778,7 @@ export function createDemoData(now: Date = new Date()) {
     categories,
     transactions,
     holdings,
+    cash,
   }
 }
 
@@ -794,5 +847,6 @@ export function createDemoClient(now?: Date): ApiClient {
       }
     },
     getHoldings: async () => data.holdings,
+    getCash: async () => data.cash,
   }
 }

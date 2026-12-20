@@ -221,3 +221,70 @@ describe('the database check and the sync', () => {
     expect(row).toEqual({ day: 17, name: 'CREDIT CARD RENAMED' })
   })
 })
+
+describe('GET /api/cash: cards in due-date order', () => {
+  const get = () =>
+    request(
+      createApp({
+        db: ctx.db,
+        apiToken: undefined,
+        timeZone: 'UTC',
+        now: () => new Date('2031-04-10T12:00:00Z'),
+      }),
+    ).get('/api/cash')
+
+  it('lists owing cards by due date, undated last, with the running remainder', async () => {
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(res.body.cash).toBe('10.00')
+    expect(
+      res.body.bills.map(
+        (b: {
+          id: string
+          owed: string
+          next_due_date: string | null
+          days_until_due: number | null
+          cash_after: string
+        }) => [b.id, b.owed, b.next_due_date, b.days_until_due, b.cash_after],
+      ),
+    ).toEqual([
+      [A.due10, '50.00', '2031-04-10', 0, '-40.00'],
+      [A.due20, '100.00', '2031-04-20', 10, '-140.00'],
+      [A.due31, '10.00', '2031-04-30', 20, '-150.00'],
+      // No due date: the closed card and the one with no day set, by name.
+      [A.closed, '70.00', null, null, '-220.00'],
+      [A.unset, '20.00', null, null, '-240.00'],
+    ])
+  })
+
+  it('leaves zero and overpaid cards and loans out of the owed total', async () => {
+    const res = await get()
+    expect(res.body.cards_owed_total).toBe('250.00')
+    expect(res.body.cash_after_cards).toBe('-240.00')
+    const ids = res.body.bills.map((b: { id: string }) => b.id)
+    expect(ids).not.toContain(A.zero)
+    expect(ids).not.toContain(A.over)
+    expect(ids).not.toContain(A.loan)
+  })
+
+  it('rejects unknown query parameters', async () => {
+    const res = await request(
+      createApp({
+        db: ctx.db,
+        apiToken: undefined,
+        timeZone: 'UTC',
+        now: () => new Date('2031-04-10T12:00:00Z'),
+      }),
+    ).get('/api/cash?date=2031-04-01')
+    expect(res.status).toBe(400)
+  })
+
+  it('never returns the stored due day or the active flag', async () => {
+    const res = await get()
+    for (const row of [...res.body.bills, ...res.body.accounts]) {
+      expect(row).not.toHaveProperty('payment_due_day')
+      expect(row).not.toHaveProperty('is_active')
+    }
+  })
+})
