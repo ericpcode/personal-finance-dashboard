@@ -331,6 +331,52 @@ Snapshots are written once per account per day by `sync:plaid` and `sync:all` (a
 
 Months with no activity are returned as zeros.
 
+### `GET /api/cash`
+
+No parameters (any parameter is rejected): always today in `APP_TIMEZONE`. Built on the same query as `/api/net-worth` for today, so `cash`, `as_of`, and the accounts counted are exactly the net worth's.
+
+```json
+{
+  "as_of": "2026-06-15",
+  "cash": "15600.00",
+  "accounts": [
+    {
+      "id": "00000000-0000-4000-8000-200000000001",
+      "name": "Acme Checking",
+      "institution": "Acme Fake Bank",
+      "type": "checking",
+      "last4": "0001",
+      "balance": "5600.00",
+      "as_of": "2026-06-15",
+      "stale": false,
+      "first_transaction_date": "2026-04-30"
+    }
+  ],
+  "cards_owed_total": "360.00",
+  "cash_after_cards": "15240.00",
+  "bills": [
+    {
+      "id": "00000000-0000-4000-8000-200000000003",
+      "name": "Initech Card",
+      "institution": "Initech Fake Credit",
+      "last4": "0003",
+      "owed": "360.00",
+      "next_due_date": null,
+      "days_until_due": null,
+      "cash_after": "15240.00"
+    }
+  ]
+}
+```
+
+- `accounts`: the cash accounts (`checking` and `savings`), with the display name, balance, snapshot date and `stale` as on `/api/net-worth`, plus `first_transaction_date`, the earliest posted (not pending) transaction, or `null`. It shows where an account's history starts, since months before then are incomplete.
+- `bills`: credit cards whose `owed` is above zero, in **due-date order**: earliest `next_due_date` first, and cards with no due date (no due day set, or a closed card still listed today) last. Ties are ordered by name, then id. `owed`, `next_due_date` and `days_until_due` are the `/api/net-worth` values. Zero-balance and overpaid cards and loans are not listed.
+- `cash_after` on each bill: cash left after paying that card and every card before it, in exact cents. It is an illustration of paying every card in due-date order from today's cash, with no income assumed, and it is not clamped at zero.
+- `cards_owed_total`: the sum of `owed` over `bills`. It can differ from `credit_card_owed`, which nets overpaid cards in.
+- `cash_after_cards = cash - cards_owed_total`, which is also the last bill's `cash_after`. Unlike `liquid`, loans are not subtracted.
+- All amounts are current balances, not statement amounts: the statement amount due may be lower. All sums are done in the backend in integer cents (`be/src/finance/cash.ts`).
+- **New endpoint and schema: the api and web must be deployed together.** A new web build calls `/api/cash`, which an older api answers with `not_found`, so the Cash tab would show an error.
+
 ### `GET /api/spending/categories`
 
 | Parameter    | Description                                                                                             |

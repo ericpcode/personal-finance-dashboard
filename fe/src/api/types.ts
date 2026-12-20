@@ -1,5 +1,6 @@
 import type {
   AccountsResponse,
+  Cash,
   CategoriesResponse,
   Holdings,
   MonthlySummary,
@@ -49,4 +50,6 @@ export interface ApiClient {
   }): Promise<SpendingByCategory>
   getTransactions(filters?: TransactionFilters): Promise<TransactionsPage>
   getHoldings(): Promise<Holdings>
+  /** Today's cash accounts and card balances owed. */
+  getCash(): Promise<Cash>
 }

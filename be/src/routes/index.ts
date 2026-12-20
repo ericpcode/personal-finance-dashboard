@@ -3,6 +3,7 @@ import { bearerAuth, type BearerAuthOptions } from '../http/auth.js'
 import { notFoundHandler } from '../http/errors.js'
 import { recordMount } from '../http/requestLog.js'
 import { accountsRouter } from './accounts.js'
+import { cashRouter } from './cash.js'
 import { categoriesRouter } from './categories.js'
 import type { RouteContext } from './context.js'
 import { holdingsRouter } from './holdings.js'
@@ -38,6 +39,7 @@ export function apiRouter(
   router.use(categoriesRouter(context))
   router.use(netWorthRouter(context))
   router.use(summaryRouter(context))
+  router.use(cashRouter(context))
   router.use(spendingRouter(context))
   router.use(transactionsRouter(context))
   router.use(holdingsRouter(context))

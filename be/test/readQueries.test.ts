@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { listAccounts } from '../src/db/queries/accounts.js'
+import { getCash } from '../src/db/queries/cash.js'
 import { listCategories } from '../src/db/queries/categories.js'
 import type { Db } from '../src/db/queries/run.js'
 import { getHoldings, pricesAsOf } from '../src/db/queries/holdings.js'
@@ -166,6 +167,42 @@ describe('getNetWorth', () => {
       expect(typeof nw[key]).toBe('string')
       expect(nw[key]).toMatch(/^-?\d+\.\d{2}$/)
     }
+  })
+})
+
+describe('getCash', () => {
+  it('has the same cash total and cash accounts as getNetWorth', async () => {
+    const today = '2026-06-15'
+    const cash = await getCash(ctx.db, { today })
+    const nw = await getNetWorth(ctx.db, { date: today, today })
+    expect(cash.cash).toBe(nw.cash)
+    expect(cash.as_of).toBe(nw.as_of)
+    expect(cash.accounts.map((a) => a.id)).toEqual(
+      nw.accounts.filter((a) => a.bucket === 'cash').map((a) => a.id),
+    )
+    const cents = (v: string) => BigInt(v.replace('.', ''))
+    const sum = cash.accounts.reduce((s, a) => s + cents(a.balance), 0n)
+    expect(sum).toBe(cents(cash.cash))
+  })
+
+  it('gives each cash account its first posted transaction date, or null', async () => {
+    const cash = await getCash(ctx.db, { today: '2026-06-15' })
+    const byId = new Map(cash.accounts.map((a) => [a.id, a]))
+    expect(byId.get(A.checking)).toMatchObject({
+      type: 'checking',
+      balance: '5600.00',
+      first_transaction_date: '2026-04-30',
+    })
+    expect(byId.get(A.savings)?.first_transaction_date).toBeNull()
+  })
+
+  it('takes card balances owed off cash (loans are not cards)', async () => {
+    const cash = await getCash(ctx.db, { today: '2026-06-15' })
+    expect(cash.cards_owed_total).toBe('360.00')
+    // 15600.00 cash - 360.00 card; the 12000.00 loan is not subtracted.
+    expect(cash.cash).toBe('15600.00')
+    expect(cash.cash_after_cards).toBe('15240.00')
+    expect(cash.bills.map((b) => b.id)).toEqual([A.card])
   })
 })
 

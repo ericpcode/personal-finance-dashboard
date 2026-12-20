@@ -17,6 +17,7 @@ import { ApiError, kindForStatus, parseErrorBody } from './errors.ts'
 import { logApiFailure } from './log.ts'
 import {
   accountsResponseSchema,
+  cashSchema,
   categoriesResponseSchema,
   holdingsSchema,
   monthlySummarySchema,
@@ -131,6 +132,7 @@ export function createHttpClient(options: HttpClientOptions): ApiClient {
         include_inactive: o?.includeInactive,
       }),
     getCategories: () => get('/categories', categoriesResponseSchema),
+    getCash: () => get('/cash', cashSchema),
     getNetWorth: (o) => get('/net-worth', netWorthSchema, { date: o?.date }),
     getNetWorthHistory: (o) =>
       get('/net-worth/history', netWorthHistorySchema, {

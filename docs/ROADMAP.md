@@ -20,6 +20,7 @@ What is done and what is left. For how the database layer was built, see [DATABA
 ### Product features
 
 - [x] **Read API**: typed query functions and GET endpoints for net worth (and its history), monthly summary, spending by category, transactions, accounts, and holdings, behind an optional bearer token. See [API.md](API.md). The AI chat will reuse the query functions.
+- [x] **Cash tab**: cash accounts with the Overview's cash total, monthly money in and out for 12 months, and credit card balances owed in due-date order against cash on hand, with cash after paying all card balances (`GET /api/cash`, which must be deployed with the web build). No statement amounts, rent, or forecasting.
 - [ ] **Accounts page**: a page for accounts. The shell, the overview, the filterable transactions table, the spending page, and the holdings page are done.
 - [x] **Holdings page**: positions grouped by account (collapsible), with the account balance beside the holdings value, and a bar chart of the 10 largest positions. See the frontend README.
 - [ ] **Trades history page** (needs a `/api/trades` endpoint).

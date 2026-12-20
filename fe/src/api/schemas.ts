@@ -134,6 +134,43 @@ export const monthlySummarySchema = z.object({
   ),
 })
 
+/** GET /api/cash: today's cash accounts and the cards that owe a balance. */
+export const cashSchema = z.object({
+  as_of: isoDate.nullable(),
+  /** The same string as /net-worth `cash`. */
+  cash: money,
+  accounts: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      institution: z.string(),
+      type: accountType,
+      last4: z.string().nullable(),
+      balance: money,
+      as_of: isoDate,
+      stale: z.boolean(),
+      first_transaction_date: isoDate.nullable(),
+    }),
+  ),
+  /** Sum owed on owing cards; overpaid cards are left out. */
+  cards_owed_total: money,
+  /** cash - cards_owed_total, worked out by the backend in exact cents. */
+  cash_after_cards: money,
+  bills: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      institution: z.string(),
+      last4: z.string().nullable(),
+      owed: money,
+      next_due_date: isoDate.nullable(),
+      days_until_due: z.number().int().nonnegative().nullable(),
+      /** Cash left after paying this card and every one before it. */
+      cash_after: money,
+    }),
+  ),
+})
+
 export const spendingSchema = z.object({
   from: isoDate,
   to: isoDate,
@@ -213,6 +250,8 @@ export type NetWorth = z.infer<typeof netWorthSchema>
 export type NetWorthAccount = z.infer<typeof netWorthAccountSchema>
 export type NetWorthHistory = z.infer<typeof netWorthHistorySchema>
 export type MonthlySummary = z.infer<typeof monthlySummarySchema>
+export type Cash = z.infer<typeof cashSchema>
+export type CashBill = Cash['bills'][number]
 export type SpendingByCategory = z.infer<typeof spendingSchema>
 export type TransactionsPage = z.infer<typeof transactionsSchema>
 export type Holdings = z.infer<typeof holdingsSchema>

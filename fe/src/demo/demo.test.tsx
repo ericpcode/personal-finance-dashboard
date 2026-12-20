@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
   accountsResponseSchema,
+  cashSchema,
   categoriesResponseSchema,
   holdingsSchema,
   monthlySummarySchema,
@@ -32,6 +33,29 @@ describe('demo data matches the real API schemas', () => {
     spendingSchema.parse(await client.getSpendingByCategory())
     transactionsSchema.parse(await client.getTransactions())
     holdingsSchema.parse(await client.getHoldings())
+    cashSchema.parse(await client.getCash())
+  })
+
+  it('cash matches net worth, and the card bills add up in cents', async () => {
+    const nw = await client.getNetWorth()
+    const cash = await client.getCash()
+    const cents = (s: string) => BigInt(s.replace('.', ''))
+    expect(cash.cash).toBe(nw.cash)
+    expect(cash.accounts.map((a) => a.id)).toEqual(
+      nw.accounts.filter((a) => a.bucket === 'cash').map((a) => a.id),
+    )
+    // The due card first, the card with no due day last.
+    expect(cash.bills.map((b) => b.next_due_date === null)).toEqual([
+      false,
+      true,
+    ])
+    let left = cents(cash.cash)
+    for (const bill of cash.bills) {
+      left -= cents(bill.owed)
+      expect(cents(bill.cash_after)).toBe(left)
+    }
+    expect(cents(cash.cash_after_cards)).toBe(left)
+    expect(cash.cards_owed_total).toBe(nw.credit_card_owed)
   })
 
   it('totals are consistent (whole-dollar fake data, checked in cents)', async () => {
@@ -591,6 +615,31 @@ describe('demo allocation', () => {
 })
 
 describe('demo mode', () => {
+  it('shows the Cash tab with fake data and no network', async () => {
+    const fetchMock = mockFetch(() => {
+      throw new Error('demo mode must not call fetch')
+    })
+    renderApp()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Try demo data' }))
+    await user.click(await screen.findByRole('link', { name: 'Cash' }))
+    const accounts = await screen.findByRole('region', {
+      name: 'Cash accounts',
+    })
+    expect(await within(accounts).findByText('$12,500.00')).toBeVisible()
+    const bills = screen.getByRole('region', {
+      name: 'Upcoming card bills vs cash',
+    })
+    expect(
+      await within(bills).findByText('Cash after paying all card balances'),
+    ).toBeVisible()
+    expect(within(bills).getByText('No due date set')).toBeVisible()
+    expect(
+      await screen.findByRole('region', { name: 'Monthly cash flow' }),
+    ).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('makes zero network calls and shows the demo banner', async () => {
     const fetchMock = mockFetch(() => {
       throw new Error('demo mode must not call fetch')
