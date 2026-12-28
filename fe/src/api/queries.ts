@@ -89,6 +89,30 @@ export function useTransactions(filters: TransactionFilters | null) {
   })
 }
 
+/**
+ * Totals over every transaction the filters match (not just the loaded
+ * pages). Keyed on the filters with no placeholder data, so a filter change
+ * shows a loading state and never the previous filter's total. Pass null to
+ * hold off (no filters, or an invalid range).
+ */
+export function useTransactionSummary(filters: TransactionFilters | null) {
+  const client = useApi()
+  // Paging does not change the totals, so only the filters are in the key.
+  const match = {
+    from: filters?.from,
+    to: filters?.to,
+    accountId: filters?.accountId,
+    categoryId: filters?.categoryId,
+    uncategorized: filters?.uncategorized,
+    flowType: filters?.flowType,
+  }
+  return useQuery({
+    queryKey: ['transaction-summary', match],
+    queryFn: () => client.getTransactionSummary(match),
+    enabled: filters !== null,
+  })
+}
+
 /** Every account, including closed ones (old transactions may belong to them). */
 export function useAccounts() {
   const client = useApi()

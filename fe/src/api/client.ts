@@ -24,6 +24,7 @@ import {
   netWorthHistorySchema,
   netWorthSchema,
   spendingSchema,
+  transactionSummarySchema,
   transactionsSchema,
 } from './schemas.ts'
 import type { ApiClient } from './types.ts'
@@ -160,6 +161,15 @@ export function createHttpClient(options: HttpClientOptions): ApiClient {
         account_id: f?.accountId,
         category_id: f?.categoryId,
         // The API accepts only "true"; leave the parameter out otherwise.
+        uncategorized: f?.uncategorized ? 'true' : undefined,
+        flow_type: f?.flowType,
+      }),
+    getTransactionSummary: (f) =>
+      get('/transactions/summary', transactionSummarySchema, {
+        from: f?.from,
+        to: f?.to,
+        account_id: f?.accountId,
+        category_id: f?.categoryId,
         uncategorized: f?.uncategorized ? 'true' : undefined,
         flow_type: f?.flowType,
       }),

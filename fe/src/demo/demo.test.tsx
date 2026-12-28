@@ -14,6 +14,7 @@ import {
   netWorthHistorySchema,
   netWorthSchema,
   spendingSchema,
+  transactionSummarySchema,
   transactionsSchema,
 } from '@/api/schemas.ts'
 import { mockFetch, renderApp } from '@/test/render.tsx'
@@ -34,6 +35,48 @@ describe('demo data matches the real API schemas', () => {
     transactionsSchema.parse(await client.getTransactions())
     holdingsSchema.parse(await client.getHoldings())
     cashSchema.parse(await client.getCash())
+    transactionSummarySchema.parse(await client.getTransactionSummary())
+  })
+
+  it('transaction totals agree with the listed rows (checked in cents)', async () => {
+    const cents = (s: string) => BigInt(s.replace('.', ''))
+    const filters = [
+      {},
+      { flowType: 'expense' as const },
+      { flowType: 'transfer' as const },
+      { accountId: 'demo-card' },
+      { categoryId: 'demo-cat-food' },
+      { uncategorized: true },
+      { from: '2026-05-01', to: '2026-05-31', accountId: 'demo-checking' },
+      { from: '1999-01-01', to: '1999-12-31' },
+    ]
+    for (const f of filters) {
+      const rows = []
+      let cursor: string | undefined
+      for (;;) {
+        const page = await client.getTransactions({ ...f, limit: 200, cursor })
+        rows.push(...page.items)
+        if (!page.next_cursor) break
+        cursor = page.next_cursor
+      }
+      const s = await client.getTransactionSummary(f)
+      const transferBasis = f.flowType === 'transfer'
+      const counted = rows.filter(
+        (t) => !t.pending && (transferBasis || t.flow_type !== 'transfer'),
+      )
+      expect(s.basis).toBe(transferBasis ? 'transfer' : 'income_expense')
+      expect(s.count).toBe(counted.length)
+      expect(s.excluded_pending).toBe(rows.filter((t) => t.pending).length)
+      expect(s.count + s.excluded_pending + s.excluded_transfers).toBe(
+        rows.length,
+      )
+      const amounts = counted.map((t) => cents(t.amount))
+      const inC = amounts.filter((c) => c > 0n).reduce((a, c) => a + c, 0n)
+      const outC = amounts.filter((c) => c < 0n).reduce((a, c) => a - c, 0n)
+      expect(cents(s.money_in)).toBe(inC)
+      expect(cents(s.money_out)).toBe(outC)
+      expect(cents(s.net)).toBe(inC - outC)
+    }
   })
 
   it('cash matches net worth, and the card bills add up in cents', async () => {
@@ -615,6 +658,23 @@ describe('demo allocation', () => {
 })
 
 describe('demo mode', () => {
+  it('shows filtered transaction totals with fake data and no network', async () => {
+    const fetchMock = mockFetch(() => {
+      throw new Error('demo mode must not call fetch')
+    })
+    renderApp()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Try demo data' }))
+    await user.click(await screen.findByRole('link', { name: 'Transactions' }))
+    await user.selectOptions(await screen.findByLabelText('Type'), 'expense')
+    const region = await screen.findByRole('region', {
+      name: 'Totals for the filtered transactions',
+    })
+    expect(await within(region).findByText(/^\d+ counted$/)).toBeVisible()
+    expect(within(region).getByText('Money out (before refunds)')).toBeVisible()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('shows the Cash tab with fake data and no network', async () => {
     const fetchMock = mockFetch(() => {
       throw new Error('demo mode must not call fetch')

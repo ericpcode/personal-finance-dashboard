@@ -89,6 +89,18 @@ export function hasActiveFilters(filters: Filters): boolean {
   return toSearchParams(filters).toString() !== ''
 }
 
+/**
+ * Whether the filtered totals are shown: any account, category or type, or a
+ * date choice other than "All dates". A custom range with neither date set
+ * covers all dates, so on its own it does not count.
+ */
+export function hasSummaryFilters(filters: Filters): boolean {
+  const dated =
+    filters.range !== undefined &&
+    (filters.range !== 'custom' || !!filters.from || !!filters.to)
+  return dated || !!filters.account || !!filters.category || !!filters.flow
+}
+
 export function countActiveFilters(filters: Filters): number {
   return [
     filters.range,

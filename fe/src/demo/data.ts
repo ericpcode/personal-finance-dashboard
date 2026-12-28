@@ -26,6 +26,7 @@ import type {
   NetWorth,
   NetWorthHistory,
   SpendingByCategory,
+  TransactionSummary,
   TransactionsPage,
 } from '@/api/schemas.ts'
 
@@ -563,6 +564,13 @@ export function createDemoData(now: Date = new Date()) {
       pending: seed.pending ?? false,
     }))
     .reverse()
+  // Whole-dollar authoring amounts by transaction id, for the demo summary.
+  const dollarsById = new Map(
+    seeds.map(({ seed }, i) => [
+      `demo-txn-${String(i + 1).padStart(4, '0')}`,
+      seed.amount,
+    ]),
+  )
 
   // Fake positions, written as the API sends them: strings, quantities and
   // prices with 8 decimals, market value with 2.
@@ -777,6 +785,7 @@ export function createDemoData(now: Date = new Date()) {
     spendingFor,
     categories,
     transactions,
+    dollarsById,
     holdings,
     cash,
   }
@@ -785,6 +794,28 @@ export function createDemoData(now: Date = new Date()) {
 /** An ApiClient backed by fake data. Makes no network requests. */
 export function createDemoClient(now?: Date): ApiClient {
   const data = createDemoData(now)
+  /** Every demo transaction the filters match, checked like the real API. */
+  const matchingTransactions = (f: TransactionFilters) => {
+    // Like the real API, a category and "uncategorized" can't be combined.
+    if (f.uncategorized && f.categoryId) throw new ApiError('bad_request')
+    if (f.from && f.to && f.from > f.to) throw new ApiError('bad_request')
+    return data.transactions.filter(
+      (t) =>
+        (!f.flowType || t.flow_type === f.flowType) &&
+        (!f.accountId || t.account_id === f.accountId) &&
+        // ISO dates compare correctly as strings.
+        (!f.from || t.date >= f.from) &&
+        (!f.to || t.date <= f.to) &&
+        // A top-level category also matches its children.
+        (!f.categoryId ||
+          t.category_id === f.categoryId ||
+          (t.category_id !== null &&
+            parentOf(t.category_id) === f.categoryId)) &&
+        // No category, and not a transfer.
+        (!f.uncategorized ||
+          (t.category_id === null && t.flow_type !== 'transfer')),
+    )
+  }
   return {
     getAccounts: async () => data.accounts,
     getCategories: async () => data.categories,
@@ -815,25 +846,7 @@ export function createDemoClient(now?: Date): ApiClient {
       return data.spendingFor(o ?? {}, o?.level ?? 'top')
     },
     getTransactions: async (f: TransactionFilters = {}) => {
-      // Like the real API, a category and "uncategorized" can't be combined.
-      if (f.uncategorized && f.categoryId) throw new ApiError('bad_request')
-      if (f.from && f.to && f.from > f.to) throw new ApiError('bad_request')
-      const matching = data.transactions.filter(
-        (t) =>
-          (!f.flowType || t.flow_type === f.flowType) &&
-          (!f.accountId || t.account_id === f.accountId) &&
-          // ISO dates compare correctly as strings.
-          (!f.from || t.date >= f.from) &&
-          (!f.to || t.date <= f.to) &&
-          // A top-level category also matches its children.
-          (!f.categoryId ||
-            t.category_id === f.categoryId ||
-            (t.category_id !== null &&
-              parentOf(t.category_id) === f.categoryId)) &&
-          // No category, and not a transfer.
-          (!f.uncategorized ||
-            (t.category_id === null && t.flow_type !== 'transfer')),
-      )
+      const matching = matchingTransactions(f)
       const limit = f.limit ?? 50
       // The cursor is the id of the last item already returned.
       const start = f.cursor
@@ -844,6 +857,35 @@ export function createDemoClient(now?: Date): ApiClient {
       return {
         items,
         next_cursor: end < matching.length ? (items.at(-1)?.id ?? null) : null,
+      }
+    },
+    getTransactionSummary: async (f = {}): Promise<TransactionSummary> => {
+      // The same rules as the API, summed in whole demo dollars (authoring
+      // arithmetic on the fake constants, never on API strings).
+      const transferBasis = f.flowType === 'transfer'
+      let moneyIn = 0
+      let moneyOut = 0
+      let count = 0
+      let pending = 0
+      let transfers = 0
+      for (const t of matchingTransactions(f)) {
+        if (t.pending) pending++
+        else if (t.flow_type === 'transfer' && !transferBasis) transfers++
+        else {
+          count++
+          const dollars = data.dollarsById.get(t.id) ?? 0
+          if (dollars > 0) moneyIn += dollars
+          else moneyOut -= dollars
+        }
+      }
+      return {
+        basis: transferBasis ? 'transfer' : 'income_expense',
+        count,
+        money_in: money(moneyIn),
+        money_out: money(moneyOut),
+        net: money(moneyIn - moneyOut),
+        excluded_pending: pending,
+        excluded_transfers: transfers,
       }
     },
     getHoldings: async () => data.holdings,

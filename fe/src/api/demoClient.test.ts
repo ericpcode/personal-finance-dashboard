@@ -63,6 +63,7 @@ describe('the demo client with ?demo-error', () => {
         failure(client.getTransactions()),
         failure(client.getHoldings()),
         failure(client.getCash()),
+        failure(client.getTransactionSummary()),
       ])
     ).map((e) => e.path)
     expect(paths).toEqual([
@@ -75,6 +76,7 @@ describe('the demo client with ?demo-error', () => {
       '/transactions',
       '/holdings',
       '/cash',
+      '/transactions/summary',
     ])
   })
 

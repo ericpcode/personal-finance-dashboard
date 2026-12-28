@@ -102,6 +102,8 @@ export function createLazyDemoClient(
     getSpendingByCategory: (o) =>
       call('/spending/categories', (c) => c.getSpendingByCategory(o)),
     getTransactions: (f) => call('/transactions', (c) => c.getTransactions(f)),
+    getTransactionSummary: (f) =>
+      call('/transactions/summary', (c) => c.getTransactionSummary(f)),
     getHoldings: () => call('/holdings', (c) => c.getHoldings()),
     getCash: () => call('/cash', (c) => c.getCash()),
   }
