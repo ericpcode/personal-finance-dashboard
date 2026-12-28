@@ -17,6 +17,7 @@ import {
   InvalidCursorError,
   InvalidFilterError,
   listTransactions,
+  summarizeTransactions,
   type TransactionsFilter,
 } from '../src/db/queries/transactions.js'
 import { FAKE, fakeId } from '../src/db/seed/fakeData.js'
@@ -493,6 +494,20 @@ describe('listTransactions', () => {
     ]) {
       expect(() => decodeCursor(bad)).toThrow(InvalidCursorError)
     }
+  })
+})
+
+describe('summarizeTransactions on the seed (the docs/API.md example)', () => {
+  it('counts posted income and expenses, refunds as money in', async () => {
+    expect(await summarizeTransactions(ctx.db, {})).toEqual({
+      basis: 'income_expense',
+      count: 11,
+      money_in: '6020.00',
+      money_out: '3202.90',
+      net: '2817.10',
+      excluded_pending: 1,
+      excluded_transfers: 2,
+    })
   })
 })
 

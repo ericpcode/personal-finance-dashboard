@@ -40,7 +40,7 @@ flowchart LR
 
 **Cash**: checking and savings balances with a total that matches the Overview, money in against money out for up to 12 months, and credit card balances owed in due-date order against cash on hand, including cash after paying all card balances.
 
-**Transactions**: a filterable table (dates, account, category, type) with pending, refund, and transfer labels, cursor paging, and filters kept in the URL.
+**Transactions**: a filterable table (dates, account, category, type) with pending, refund, and transfer labels, cursor paging, and filters kept in the URL. When a filter is set, a totals bar shows money in, money out, the net and the count for the whole filtered set, not just the loaded rows.
 
 **Spending**: spending by category for a month or a whole year, with drill-down into subcategories and links to the matching transactions.
 

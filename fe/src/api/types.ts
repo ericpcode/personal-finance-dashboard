@@ -7,6 +7,7 @@ import type {
   NetWorth,
   NetWorthHistory,
   SpendingByCategory,
+  TransactionSummary,
   TransactionsPage,
 } from './schemas.ts'
 
@@ -49,6 +50,10 @@ export interface ApiClient {
     level?: 'top' | 'detailed'
   }): Promise<SpendingByCategory>
   getTransactions(filters?: TransactionFilters): Promise<TransactionsPage>
+  /** Totals over every row the filters match; limit and cursor do not apply. */
+  getTransactionSummary(
+    filters?: Omit<TransactionFilters, 'limit' | 'cursor'>,
+  ): Promise<TransactionSummary>
   getHoldings(): Promise<Holdings>
   /** Today's cash accounts and card balances owed. */
   getCash(): Promise<Cash>

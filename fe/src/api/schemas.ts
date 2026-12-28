@@ -211,6 +211,21 @@ export const transactionsSchema = z.object({
   next_cursor: z.string().nullable(),
 })
 
+/** GET /api/transactions/summary: totals over every row the filters match. */
+export const transactionSummarySchema = z.object({
+  /** "transfer" when the filter is transfers only: then transfers are summed. */
+  basis: z.enum(['income_expense', 'transfer']),
+  count: z.number().int().nonnegative(),
+  /** Positive amounts counted (income and refunds). */
+  money_in: money,
+  /** Negative amounts counted, as a positive amount. */
+  money_out: money,
+  /** money_in - money_out, signed. */
+  net: money,
+  excluded_pending: z.number().int().nonnegative(),
+  excluded_transfers: z.number().int().nonnegative(),
+})
+
 export const holdingsSchema = z.object({
   total_market_value: money,
   accounts: z.array(
@@ -254,4 +269,5 @@ export type Cash = z.infer<typeof cashSchema>
 export type CashBill = Cash['bills'][number]
 export type SpendingByCategory = z.infer<typeof spendingSchema>
 export type TransactionsPage = z.infer<typeof transactionsSchema>
+export type TransactionSummary = z.infer<typeof transactionSummarySchema>
 export type Holdings = z.infer<typeof holdingsSchema>

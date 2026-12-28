@@ -456,6 +456,30 @@ Expense transactions only, biggest spending first. `amount` is net of refunds. A
 
 Newest first: by date descending, then id descending. The cursor is an opaque position (the last row's date and id), so rows added or removed while someone is paging never repeat or skip a row. `next_cursor` is `null` on the last page. Pending rows are included and flagged, and never counted in totals.
 
+### `GET /api/transactions/summary`
+
+Totals over **every** row a `/api/transactions` filter matches, not one page. It takes the same parameters, checked by the same rules (`from`, `to`, `account_id`, `category_id`, `uncategorized`, `flow_type`; a backwards range, `category_id` with `uncategorized`, a bad cursor, or an unknown parameter is a `400`). `limit` and `cursor` are accepted so the list's query string can be reused, and are ignored. The list and the summary share one filter builder (`transactionFilterWhere` in `be/src/db/queries/transactions.ts`), so they always cover the same rows.
+
+```json
+{
+  "basis": "income_expense",
+  "count": 11,
+  "money_in": "6020.00",
+  "money_out": "3202.90",
+  "net": "2817.10",
+  "excluded_pending": 1,
+  "excluded_transfers": 2
+}
+```
+
+- **What counts** (the dashboard rules): posted (not pending) rows that are not transfers. `count` is the number of rows counted.
+- `money_in`: the sum of the positive amounts counted, so **refunds are money in**, along with income. `money_out`: the sum of the negative amounts counted, sent as a **positive** amount (before refunds). `net = money_in - money_out`, signed. All sums are done in SQL on `numeric` and returned as strings; an empty sum is `"0.00"`, never `null`.
+- `excluded_pending`: matching pending rows (transfers included). `excluded_transfers`: matching posted transfers. Every matching row is in exactly one of `count`, `excluded_pending` and `excluded_transfers`.
+- **Transfers only** (`flow_type=transfer`): `basis` is `"transfer"`. The posted transfers themselves are summed (money moved in, money moved out, net), as moves between your own accounts, never income or spending, so the summary is never a silent zero. `excluded_transfers` is then `0`. Otherwise `basis` is `"income_expense"`.
+- A filter that matches nothing returns `"0.00"` for every amount and `0` for every count.
+- Because `money_out` is gross, it is not the same figure as the Overview's spending (which nets refunds in). For the same rows, `net` equals income plus expenses.
+- **New endpoint, with every field required in the web app's schema: the api and web must be deployed together.** An older api answers `not_found`, so the Transactions page's totals bar would show an error.
+
 ### `GET /api/holdings`
 
 No parameters. Each active account's latest holdings (its newest `as_of`), biggest position first.

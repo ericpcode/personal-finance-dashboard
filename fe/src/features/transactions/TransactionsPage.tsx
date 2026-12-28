@@ -4,8 +4,14 @@ import { Skeleton } from '@/components/ui/skeleton.tsx'
 import { dateInZone } from '@/lib/time.ts'
 import { ErrorDetail } from '@/features/overview/ErrorDetail.tsx'
 import { errorMessage } from '@/features/overview/errorMessage.ts'
-import { hasActiveFilters, resolveRange, toApiFilters } from './filters.ts'
+import {
+  hasActiveFilters,
+  hasSummaryFilters,
+  resolveRange,
+  toApiFilters,
+} from './filters.ts'
 import { TransactionsFilters } from './TransactionsFilters.tsx'
+import { TransactionsSummary } from './TransactionsSummary.tsx'
 import { TransactionsTable } from './TransactionsTable.tsx'
 import { useTransactionFilters } from './useTransactionFilters.ts'
 
@@ -29,7 +35,10 @@ export function TransactionsPage() {
   const today = dateInZone(new Date())
   const range = resolveRange(filters, today)
   // A backwards custom range is not sent (the API would answer 400).
-  const query = useTransactions(range.ok ? toApiFilters(filters, range) : null)
+  const apiFilters = range.ok ? toApiFilters(filters, range) : null
+  const query = useTransactions(apiFilters)
+  // Totals over the whole filtered set, only when something is filtered.
+  const summaryFilters = hasSummaryFilters(filters) ? apiFilters : null
   const filtered = hasActiveFilters(filters)
 
   const rows = query.data?.pages.flatMap((page) => page.items) ?? []
@@ -130,6 +139,7 @@ export function TransactionsPage() {
         onClear={clearFilters}
         rangeError={!range.ok}
       />
+      {summaryFilters && <TransactionsSummary filters={summaryFilters} />}
       {body}
     </section>
   )
