@@ -206,6 +206,19 @@ export const transactionSchema = z.object({
   flow_type: flowType,
   pending: z.boolean(),
 })
+/**
+ * GET /api/transactions `sort`: the order of the list. Amount sorts are by
+ * absolute size, so large money in and out both count; ties run newest
+ * first. A cursor only pages the sort that made it.
+ */
+export const TRANSACTION_SORTS = [
+  'newest',
+  'amount_desc',
+  'amount_asc',
+] as const
+export const transactionSortSchema = z.enum(TRANSACTION_SORTS)
+export type TransactionSort = z.infer<typeof transactionSortSchema>
+
 export const transactionsSchema = z.object({
   items: z.array(transactionSchema),
   next_cursor: z.string().nullable(),

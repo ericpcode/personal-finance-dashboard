@@ -1,4 +1,6 @@
+import { useRef, useState } from 'react'
 import { useTransactions } from '@/api/queries.ts'
+import type { TransactionSort } from '@/api/types.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Skeleton } from '@/components/ui/skeleton.tsx'
 import { dateInZone } from '@/lib/time.ts'
@@ -9,6 +11,7 @@ import {
   hasSummaryFilters,
   resolveRange,
   toApiFilters,
+  type Filters,
 } from './filters.ts'
 import { TransactionsFilters } from './TransactionsFilters.tsx'
 import { TransactionsSummary } from './TransactionsSummary.tsx'
@@ -32,6 +35,24 @@ function TransactionsSkeleton() {
 
 export function TransactionsPage() {
   const { filters, setFilters, clearFilters } = useTransactionFilters()
+  const bodyRef = useRef<HTMLDivElement>(null)
+  // The list's height when the sort last changed (undefined until then): the
+  // loading rows keep it, so the page does not jump while the first page in
+  // the new order loads.
+  const [heldHeight, setHeldHeight] = useState<number>()
+  const onFiltersChange = (next: Filters, options?: { replace?: boolean }) => {
+    if (next.sort !== filters.sort) {
+      setHeldHeight(bodyRef.current?.offsetHeight ?? 0)
+    }
+    setFilters(next, options)
+  }
+  const sort = filters.sort ?? 'newest'
+  // The header buttons and the phone select write the same URL parameter.
+  const onSortChange = (next: TransactionSort) =>
+    onFiltersChange({
+      ...filters,
+      sort: next === 'newest' ? undefined : next,
+    })
   const today = dateInZone(new Date())
   const range = resolveRange(filters, today)
   // A backwards custom range is not sent (the API would answer 400).
@@ -44,8 +65,28 @@ export function TransactionsPage() {
   const rows = query.data?.pages.flatMap((page) => page.items) ?? []
   const loaded = `${rows.length} ${rows.length === 1 ? 'transaction' : 'transactions'} loaded`
 
+  // After a sort change, the old order is dropped, but the table (and the
+  // header button that may have focus) stays, with bars for rows.
+  const sortLoading =
+    !query.data && !query.isError && range.ok && heldHeight !== undefined
+
   let body = null
-  if (!query.data) {
+  if (sortLoading) {
+    body = (
+      <div className="space-y-3">
+        <TransactionsTable
+          transactions={[]}
+          busy={false}
+          loading
+          sort={sort}
+          onSortChange={onSortChange}
+        />
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading transactions…
+        </p>
+      </div>
+    )
+  } else if (!query.data) {
     if (query.isError) {
       body = (
         <div role="alert" className="space-y-3">
@@ -89,7 +130,12 @@ export function TransactionsPage() {
   } else {
     body = (
       <div className="space-y-3">
-        <TransactionsTable transactions={rows} busy={query.isPlaceholderData} />
+        <TransactionsTable
+          transactions={rows}
+          busy={query.isPlaceholderData}
+          sort={sort}
+          onSortChange={onSortChange}
+        />
         <div className="flex flex-wrap items-center gap-3">
           <p role="status" className="text-sm text-muted-foreground">
             {query.isPlaceholderData ? 'Updating…' : loaded}
@@ -135,12 +181,19 @@ export function TransactionsPage() {
       </h1>
       <TransactionsFilters
         filters={filters}
-        onChange={setFilters}
+        onChange={onFiltersChange}
         onClear={clearFilters}
         rangeError={!range.ok}
       />
       {summaryFilters && <TransactionsSummary filters={summaryFilters} />}
-      {body}
+      <div
+        ref={bodyRef}
+        style={
+          sortLoading && heldHeight ? { minHeight: heldHeight } : undefined
+        }
+      >
+        {body}
+      </div>
     </section>
   )
 }

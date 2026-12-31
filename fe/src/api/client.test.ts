@@ -46,6 +46,34 @@ describe('createHttpClient', () => {
     )
   })
 
+  it('sends sort only when it is not the default, and never to the summary', async () => {
+    const fetchMock = mockFetch((url) =>
+      url.startsWith('/api/transactions/summary')
+        ? jsonResponse({
+            basis: 'income_expense',
+            count: 0,
+            money_in: '0.00',
+            money_out: '0.00',
+            net: '0.00',
+            excluded_pending: 0,
+            excluded_transfers: 0,
+          })
+        : jsonResponse({ items: [], next_cursor: null }),
+    )
+    const client = createHttpClient({ token: TOKEN })
+    await client.getTransactions({ sort: 'amount_desc', cursor: 'c1' })
+    await client.getTransactions({ sort: 'amount_asc' })
+    await client.getTransactions({ sort: 'newest' })
+    await client.getTransactionSummary({ flowType: 'expense' })
+    const urls = fetchMock.mock.calls.map(([u]) => String(u))
+    expect(urls).toEqual([
+      '/api/transactions?sort=amount_desc&cursor=c1',
+      '/api/transactions?sort=amount_asc',
+      '/api/transactions',
+      '/api/transactions/summary?flow_type=expense',
+    ])
+  })
+
   it('sends uncategorized=true only when asked, and never false', async () => {
     const fetchMock = mockFetch(() =>
       jsonResponse({ items: [], next_cursor: null }),

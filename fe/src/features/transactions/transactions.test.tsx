@@ -91,6 +91,13 @@ const txnCalls = (m: ReturnType<typeof fakeApi>) =>
     .filter((u) => u.split('?')[0] === '/api/transactions')
     .map(paramsOf)
 
+/**
+ * A header's visible word. Date and Amount hold it twice: plain text for
+ * phones and a sort button from md up (only one is displayed at a time).
+ */
+const headerWord = (h: HTMLElement) =>
+  h.querySelector('span.md\\:hidden')?.textContent ?? h.textContent
+
 const open = (query = '') =>
   renderApp({ token: TOKEN, route: `/transactions${query}` })
 
@@ -101,9 +108,7 @@ describe('Transactions page: table', () => {
     const table = await screen.findByRole('table', {
       name: 'Transactions, newest first',
     })
-    const headers = within(table)
-      .getAllByRole('columnheader')
-      .map((h) => h.textContent)
+    const headers = within(table).getAllByRole('columnheader').map(headerWord)
     expect(headers).toEqual([
       'Date',
       'Description',
@@ -763,7 +768,7 @@ describe('Transactions page: polish', () => {
     codedApi([txn(1)])
     open()
     const headers = await screen.findAllByRole('columnheader')
-    expect(headers.map((h) => h.textContent)).toEqual([
+    expect(headers.map(headerWord)).toEqual([
       'Date',
       'Description',
       'Account',
@@ -834,5 +839,318 @@ describe('Transactions page: polish', () => {
     await userEvent.selectOptions(select, 'cat-in')
     await waitFor(() => expect(txnCalls(m).at(-1)?.category_id).toBe('cat-in'))
     expect(select).toHaveValue('cat-in')
+  })
+})
+
+describe('Transactions page: sort', () => {
+  const AMOUNT_NEWEST =
+    'Sort by amount. Click for largest first (money in or out).'
+  const AMOUNT_LARGEST =
+    'Sort by amount, currently largest first. Click for smallest first.'
+  const AMOUNT_SMALLEST =
+    'Sort by amount, currently smallest first. Click for newest first.'
+  const DATE_NEWEST = 'Sort by date, currently newest first.'
+  const DATE_OTHER = 'Sort by date. Click for newest first.'
+
+  const headers = () => {
+    const [date, , , , amount] = within(screen.getByRole('table')).getAllByRole(
+      'columnheader',
+    )
+    return { date: date!, amount: amount! }
+  }
+  const button = (th: HTMLElement) => within(th).getByRole('button')
+  const arrowOf = (th: HTMLElement) =>
+    th.querySelector('[data-arrow]')?.getAttribute('data-arrow')
+
+  /** What the header shows for a sort: names, aria-sort and arrows. */
+  async function expectHeaders(sort: 'newest' | 'amount_desc' | 'amount_asc') {
+    const caption = {
+      newest: 'Transactions, newest first',
+      amount_desc: 'Transactions, largest amount first (money in or out)',
+      amount_asc: 'Transactions, smallest amount first (money in or out)',
+    }[sort]
+    await screen.findByRole('table', { name: caption })
+    const { date, amount } = headers()
+    expect(button(amount)).toHaveAccessibleName(
+      {
+        newest: AMOUNT_NEWEST,
+        amount_desc: AMOUNT_LARGEST,
+        amount_asc: AMOUNT_SMALLEST,
+      }[sort],
+    )
+    expect(button(amount)).toHaveAttribute(
+      'title',
+      button(amount).getAttribute('aria-label'),
+    )
+    expect(button(date)).toHaveAccessibleName(
+      sort === 'newest' ? DATE_NEWEST : DATE_OTHER,
+    )
+    if (sort === 'newest') {
+      expect(date).toHaveAttribute('aria-sort', 'descending')
+      expect(amount).not.toHaveAttribute('aria-sort')
+    } else {
+      expect(date).not.toHaveAttribute('aria-sort')
+      expect(amount).toHaveAttribute(
+        'aria-sort',
+        sort === 'amount_desc' ? 'descending' : 'ascending',
+      )
+    }
+    expect(arrowOf(date)).toBe(sort === 'newest' ? 'down' : 'none')
+    expect(arrowOf(amount)).toBe(
+      { newest: 'none', amount_desc: 'down', amount_asc: 'up' }[sort],
+    )
+    // The select (phones) reads the same URL parameter.
+    expect(screen.getByLabelText('Sort')).toHaveValue(sort)
+  }
+
+  it('Amount cycles newest, largest, smallest, newest; the URL param follows', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open('?flow=expense')
+    await expectHeaders('newest')
+    expect(txnCalls(m)[0]?.sort).toBeUndefined()
+    for (const sort of ['amount_desc', 'amount_asc'] as const) {
+      await userEvent.click(button(headers().amount))
+      await expectHeaders(sort)
+      expect(txnCalls(m).at(-1)).toMatchObject({ sort, flow_type: 'expense' })
+    }
+    await userEvent.click(button(headers().amount))
+    await expectHeaders('newest')
+    // Back to the default: the parameter is left out again.
+    expect(screen.getByLabelText('Type')).toHaveValue('expense')
+  })
+
+  it('Date goes back to newest from either amount sort', async () => {
+    fakeApi(() => page([txn(1)]))
+    for (const sort of ['amount_desc', 'amount_asc'] as const) {
+      const view = open(`?sort=${sort}`)
+      await expectHeaders(sort)
+      await userEvent.click(button(headers().date))
+      await expectHeaders('newest')
+      view.unmount()
+    }
+  })
+
+  it('works from the keyboard: Enter and Space, with a visible focus ring', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open()
+    await expectHeaders('newest')
+    const amount = button(headers().amount)
+    expect(amount).toHaveAttribute('type', 'button')
+    expect(amount.className).toContain('focus-visible:ring-[3px]')
+    expect(amount.className).toContain('hover:text-foreground')
+    amount.focus()
+    await userEvent.keyboard('{Enter}')
+    await expectHeaders('amount_desc')
+    expect(button(headers().amount)).toHaveFocus()
+    await userEvent.keyboard(' ')
+    await expectHeaders('amount_asc')
+    expect(txnCalls(m).at(-1)?.sort).toBe('amount_asc')
+    button(headers().date).focus()
+    await userEvent.keyboard('{Enter}')
+    await expectHeaders('newest')
+  })
+
+  it('the arrow has a fixed slot, so turning it on moves nothing; Amount stays right-aligned', async () => {
+    fakeApi(() => page([txn(1)]))
+    open()
+    await expectHeaders('newest')
+    const { date, amount } = headers()
+    // Inactive arrows are there, only invisible.
+    expect(amount.querySelector('[data-arrow]')).toHaveClass(
+      'invisible',
+      'size-3.5',
+    )
+    expect(date.querySelector('[data-arrow]')).not.toHaveClass('invisible')
+    expect(amount.className).toContain('text-right')
+    // Amount's arrow comes before the word, so the word keeps its place.
+    expect(button(amount).firstElementChild).toHaveAttribute('data-arrow')
+    expect(button(date).lastElementChild).toHaveAttribute('data-arrow')
+  })
+
+  it('header buttons are desktop only; phones get the word and the Sort select in the panel', async () => {
+    fakeApi(() => page([txn(1)]))
+    open()
+    await expectHeaders('newest')
+    const { amount } = headers()
+    // An invisible header never takes keyboard focus on phones.
+    expect(button(amount)).toHaveClass('hidden', 'md:inline-flex')
+    expect(amount.querySelector('span.md\\:hidden')).toHaveTextContent('Amount')
+    // The select is inside the folding Filters panel and hidden from md up.
+    const select = screen.getByLabelText('Sort')
+    expect(select.closest('[id$="-panel"]')).not.toBeNull()
+    expect(select.closest('.space-y-1\\.5')).toHaveClass('md:hidden')
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Newest first', 'Largest amount first', 'Smallest amount first'])
+  })
+
+  it('the phone select writes the same param, and the headers reflect it', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open('?account=acc-1')
+    await expectHeaders('newest')
+    await userEvent.selectOptions(screen.getByLabelText('Sort'), 'amount_asc')
+    await expectHeaders('amount_asc')
+    expect(txnCalls(m).at(-1)).toEqual({
+      limit: '50',
+      sort: 'amount_asc',
+      account_id: 'acc-1',
+    })
+    // And a header click moves the select.
+    await userEvent.click(button(headers().amount))
+    await expectHeaders('newest')
+  })
+
+  it('shows the sort next to the phone toggle only when it is not the default', async () => {
+    fakeApi(() => page([txn(1)]))
+    const view = open('?flow=income&sort=amount_desc')
+    await expectHeaders('amount_desc')
+    const hint = screen.getByText('Sort: Largest amount first')
+    expect(hint.parentElement).toHaveClass('md:hidden')
+    expect(hint).toHaveClass('text-muted-foreground')
+    // Not counted as a filter.
+    expect(screen.getByRole('button', { name: 'Filters (1)' })).toBeVisible()
+    view.unmount()
+    open()
+    await expectHeaders('newest')
+    expect(screen.queryByText(/^Sort: /)).toBeNull()
+  })
+
+  it('a header click starts again from the first page, with the filters kept', async () => {
+    const m = fakeApi((p) =>
+      p.cursor ? page([txn(3)]) : page([txn(1), txn(2)], 'c1'),
+    )
+    open('?flow=expense&account=acc-1')
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Load more' }),
+    )
+    await screen.findByText(/3 transactions loaded/)
+    await userEvent.click(button(headers().amount))
+    await waitFor(() => expect(txnCalls(m).at(-1)?.sort).toBe('amount_desc'))
+    expect(txnCalls(m).at(-1)).toEqual({
+      limit: '50',
+      sort: 'amount_desc',
+      account_id: 'acc-1',
+      flow_type: 'expense',
+    })
+    await screen.findByText('2 transactions loaded')
+    expect(screen.getByLabelText('Type')).toHaveValue('expense')
+    expect(screen.getByLabelText('Account')).toHaveValue('acc-1')
+  })
+
+  it('a sort change drops the old rows, keeps the headers and focus, at the same height', async () => {
+    let release: (r: Response) => void = () => {}
+    fakeApi((p) =>
+      p.sort === 'amount_desc'
+        ? (new Promise<Response>((r) => (release = r)) as unknown as Response)
+        : page([txn(1)]),
+    )
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockReturnValue(640)
+    try {
+      open()
+      await screen.findByText('FAKE SHOP 1')
+      const amount = button(headers().amount)
+      await userEvent.click(amount)
+      expect(await screen.findByText('Loading transactions…')).toBeVisible()
+      // Old rows are gone; the table, its caption and headers stay.
+      expect(screen.queryByText('FAKE SHOP 1')).toBeNull()
+      const table = screen.getByRole('table', {
+        name: 'Transactions, largest amount first (money in or out)',
+      })
+      expect(table).toHaveAttribute('aria-busy', 'true')
+      expect(table.querySelectorAll('[data-skeleton-row]')).toHaveLength(8)
+      expect(within(table).queryAllByRole('rowheader')).toHaveLength(0)
+      // The same button, still focused.
+      expect(button(headers().amount)).toBe(amount)
+      expect(amount).toHaveFocus()
+      expect(table.parentElement?.parentElement).toHaveStyle({
+        minHeight: '640px',
+      })
+      release(page([txn(7, { amount: '-900.00', description: 'FAKE BIG' })]))
+      expect(await screen.findByText('FAKE BIG')).toBeVisible()
+      expect(amount).toHaveFocus()
+      expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'false')
+      // Released once the rows are back.
+      const wrapper = screen.getByRole('table').parentElement?.parentElement
+      expect(wrapper?.style.minHeight).toBe('')
+    } finally {
+      height.mockRestore()
+    }
+  })
+
+  it('the first load keeps the standalone skeleton', async () => {
+    fakeApi(() => new Promise<Response>(() => {}) as unknown as Response)
+    open('?sort=amount_desc')
+    expect(
+      await screen.findByRole('status', { name: 'Loading transactions' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('filter changes still keep the dimmed rows in the chosen sort', async () => {
+    let release: (r: Response) => void = () => {}
+    fakeApi((p) =>
+      p.flow_type === 'income'
+        ? (new Promise<Response>((r) => (release = r)) as unknown as Response)
+        : page([txn(1)]),
+    )
+    open('?sort=amount_desc')
+    await screen.findByText('FAKE SHOP 1')
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'income')
+    await waitFor(() =>
+      expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true'),
+    )
+    expect(screen.getByText('FAKE SHOP 1')).toBeVisible()
+    release(page([txn(2, { flow_type: 'income', description: 'FAKE PAY' })]))
+    expect(await screen.findByText('FAKE PAY')).toBeVisible()
+    await expectHeaders('amount_desc')
+  })
+
+  it('Clear filters keeps the sort', async () => {
+    const m = fakeApi(() => page([txn(1)]))
+    open('?flow=income&sort=amount_asc')
+    await screen.findByRole('table')
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(screen.getByLabelText('Type')).toHaveValue(''))
+    await expectHeaders('amount_asc')
+    await waitFor(() =>
+      expect(txnCalls(m).at(-1)).toEqual({ limit: '50', sort: 'amount_asc' }),
+    )
+  })
+
+  it('a filtered summary is not asked again when only the sort changes', async () => {
+    const SUMMARY = {
+      basis: 'income_expense',
+      count: 1,
+      money_in: '0.00',
+      money_out: '12.50',
+      net: '-12.50',
+      excluded_pending: 0,
+      excluded_transfers: 0,
+    }
+    const m = mockFetch((url) => {
+      const path = url.split('?')[0]
+      if (path === '/api/accounts') return jsonResponse(ACCOUNTS)
+      if (path === '/api/categories') return jsonResponse(CATEGORIES)
+      if (path === '/api/transactions/summary') return jsonResponse(SUMMARY)
+      if (path === '/api/transactions') return page([txn(1)])
+      return jsonResponse({}, 404)
+    })
+    const summaryCalls = () =>
+      m.mock.calls
+        .map(([u]) => String(u))
+        .filter((u) => u.split('?')[0] === '/api/transactions/summary')
+    open('?flow=expense')
+    await screen.findByRole('table')
+    await waitFor(() => expect(summaryCalls()).toHaveLength(1))
+    await userEvent.click(button(headers().amount))
+    await expectHeaders('amount_desc')
+    await userEvent.click(button(headers().amount))
+    await expectHeaders('amount_asc')
+    expect(summaryCalls()).toHaveLength(1)
+    expect(summaryCalls()[0]).not.toMatch(/sort=/)
   })
 })

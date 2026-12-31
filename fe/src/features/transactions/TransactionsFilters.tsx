@@ -13,6 +13,7 @@ import {
   countActiveFilters,
   FLOW_TYPES,
   RANGE_PRESETS,
+  SORT_OPTIONS,
   UNCATEGORIZED,
   type Filters,
   type RangePreset,
@@ -47,6 +48,9 @@ export function TransactionsFilters({
   const accounts = useAccounts()
   const categories = useCategories()
   const active = countActiveFilters(filters)
+  const sortLabel = filters.sort
+    ? SORT_OPTIONS.find((o) => o.value === filters.sort)?.label
+    : undefined
 
   const onRange = (value: string) => {
     if (!value) {
@@ -71,8 +75,8 @@ export function TransactionsFilters({
 
   return (
     <section aria-label="Filters" className="space-y-3">
-      {/* On phones the filters fold away behind this button. */}
-      <div className="flex items-center justify-between md:hidden">
+      {/* On phones the filters (and the sort) fold away behind this button. */}
+      <div className="flex items-center gap-3 md:hidden">
         <Button
           type="button"
           variant="outline"
@@ -84,6 +88,10 @@ export function TransactionsFilters({
           <SlidersHorizontal aria-hidden="true" />
           Filters{active > 0 ? ` (${active})` : ''}
         </Button>
+        {/* The sort is not a filter, so it is not counted; say it instead. */}
+        {sortLabel && (
+          <p className="text-xs text-muted-foreground">Sort: {sortLabel}</p>
+        )}
       </div>
 
       <div
@@ -271,6 +279,34 @@ export function TransactionsFilters({
             </div>
           </>
         )}
+
+        {/*
+          Phones only: from md up the Date and Amount column headers sort, and
+          the headers cover every choice, so one control is visible at a time.
+          Both write the same URL parameter.
+        */}
+        <div className="space-y-1.5 md:hidden">
+          <Label htmlFor={`${baseId}-sort`}>Sort</Label>
+          <NativeSelect
+            id={`${baseId}-sort`}
+            value={filters.sort ?? 'newest'}
+            onChange={(e) =>
+              onChange({
+                ...filters,
+                sort:
+                  e.target.value === 'newest'
+                    ? undefined
+                    : (e.target.value as Filters['sort']),
+              })
+            }
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
 
         <div className="flex items-end">
           <Button

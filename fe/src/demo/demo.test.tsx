@@ -157,6 +157,105 @@ describe('demo data matches the real API schemas', () => {
     expect(all.some((t) => t.flow_type === 'income')).toBe(true)
   })
 
+  describe('sorting, like the API', () => {
+    const cents = (amount: string) => {
+      const c = BigInt(amount.replace('.', ''))
+      return c < 0n ? -c : c
+    }
+    type Item = Awaited<
+      ReturnType<typeof client.getTransactions>
+    >['items'][number]
+    const walk = async (
+      sort: 'newest' | 'amount_desc' | 'amount_asc',
+      limit = 7,
+    ) => {
+      const out: Item[] = []
+      let cursor: string | undefined
+      do {
+        const page = await client.getTransactions({ limit, sort, cursor })
+        transactionsSchema.parse(page)
+        out.push(...page.items)
+        cursor = page.next_cursor ?? undefined
+      } while (cursor)
+      return out
+    }
+    const expected = (items: Item[], sort: string) =>
+      [...items]
+        .sort((a, b) => {
+          const newest =
+            a.date === b.date
+              ? a.id < b.id
+                ? 1
+                : -1
+              : a.date < b.date
+                ? 1
+                : -1
+          if (sort === 'newest') return newest
+          const x = cents(a.amount)
+          const y = cents(b.amount)
+          if (x === y) return newest
+          return (sort === 'amount_desc' ? x < y : x > y) ? 1 : -1
+        })
+        .map((t) => t.id)
+
+    it.each(['newest', 'amount_desc', 'amount_asc'] as const)(
+      '%s pages to the end in the BigInt order, with ties newest first',
+      async (sort) => {
+        const all = await walk('newest', 200)
+        const got = await walk(sort)
+        expect(new Set(got.map((t) => t.id)).size).toBe(all.length)
+        expect(got.map((t) => t.id)).toEqual(expected(all, sort))
+        // The demo has equal amounts, so the tiebreak is really exercised.
+        const sizes = all.map((t) => cents(t.amount))
+        expect(new Set(sizes).size).toBeLessThan(sizes.length)
+      },
+    )
+
+    it('sorts by size: money in and out both count', async () => {
+      const [top] = (
+        await client.getTransactions({ limit: 1, sort: 'amount_desc' })
+      ).items
+      const all = await walk('newest', 200)
+      const max = all.reduce(
+        (m, t) => (cents(t.amount) > m ? cents(t.amount) : m),
+        0n,
+      )
+      expect(cents(top!.amount)).toBe(max)
+    })
+
+    it('refuses a cursor from another sort, or one naming no row', async () => {
+      const first = await client.getTransactions({
+        limit: 5,
+        sort: 'amount_desc',
+      })
+      await expect(
+        client.getTransactions({ limit: 5, cursor: first.next_cursor! }),
+      ).rejects.toThrow()
+      await expect(
+        client.getTransactions({
+          limit: 5,
+          sort: 'amount_asc',
+          cursor: first.next_cursor!,
+        }),
+      ).rejects.toThrow()
+      await expect(
+        client.getTransactions({ limit: 5, cursor: 'newest:no-such-row' }),
+      ).rejects.toThrow()
+    })
+
+    it('filters and sorts together', async () => {
+      const page = await client.getTransactions({
+        limit: 200,
+        flowType: 'expense',
+        sort: 'amount_asc',
+      })
+      expect(page.items.every((t) => t.flow_type === 'expense')).toBe(true)
+      expect(page.items.map((t) => t.id)).toEqual(
+        expected(page.items, 'amount_asc'),
+      )
+    })
+  })
+
   it('pages the demo transactions over several pages of 50', async () => {
     const first = await client.getTransactions({ limit: 50 })
     const second = await client.getTransactions({
@@ -771,6 +870,14 @@ describe('demo mode', () => {
     expect(
       await screen.findByText('100 transactions loaded'),
     ).toBeInTheDocument()
+    // Sorting runs against the demo client too, from the first page.
+    await user.selectOptions(screen.getByLabelText('Sort'), 'amount_desc')
+    expect(
+      await screen.findByRole('table', {
+        name: 'Transactions, largest amount first (money in or out)',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('50 transactions loaded')).toBeInTheDocument()
     // Filters run against the demo client.
     await user.selectOptions(screen.getByLabelText('Category'), 'uncategorized')
     expect(await screen.findByText(/transactions? loaded/)).toBeInTheDocument()

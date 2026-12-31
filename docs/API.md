@@ -419,7 +419,8 @@ Expense transactions only, biggest spending first. `amount` is net of refunds. A
 | Parameter       | Description                                                                                   |
 | --------------- | --------------------------------------------------------------------------------------------- |
 | `limit`         | 1 to 200, default 50                                                                          |
-| `cursor`        | The previous page's `next_cursor`                                                             |
+| `cursor`        | The previous page's `next_cursor`, with the same `sort`                                       |
+| `sort`          | `newest` (default), `amount_desc` (largest amount first), or `amount_asc` (smallest first)    |
 | `from`, `to`    | `YYYY-MM-DD`, inclusive                                                                       |
 | `account_id`    | An account id                                                                                 |
 | `category_id`   | A category id; a top-level category also matches its child categories                         |
@@ -446,7 +447,7 @@ Expense transactions only, biggest spending first. `amount` is net of refunds. A
       "pending": false
     }
   ],
-  "next_cursor": "WyIyMDI2LTA2LTEyIiwiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtNDAwMDAwMDAwMDEzIl0"
+  "next_cursor": "WyJuZXdlc3QiLG51bGwsIjIwMjYtMDYtMTIiLCIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC00MDAwMDAwMDAwMTMiXQ"
 }
 ```
 
@@ -454,11 +455,21 @@ Expense transactions only, biggest spending first. `amount` is net of refunds. A
 
 `account_name` is the account's display name (nickname if set), `account_institution` the institution's name, and `account_last4` the last four digits (or `null`), so a row can be labeled without a second request.
 
-Newest first: by date descending, then id descending. The cursor is an opaque position (the last row's date and id), so rows added or removed while someone is paging never repeat or skip a row. `next_cursor` is `null` on the last page. Pending rows are included and flagged, and never counted in totals.
+**Order.** `sort` picks the order; it never changes which rows match. Every order ends in a tiebreak, so it is total and paging never repeats or skips a row, even among rows with the same amount:
+
+- `newest` (the default): date descending, then id descending.
+- `amount_desc`: absolute amount descending, then date descending, then id descending. "Largest" means size, so a large refund or paycheck sorts next to a large purchase.
+- `amount_asc`: absolute amount ascending (zero amounts first), then date descending, then id descending.
+
+Amounts are compared as `numeric` in SQL, never as floats, and `amount` stays a signed string in every response.
+
+**Cursor.** `next_cursor` is an opaque position: the sort, the last row's absolute amount (amount sorts only, as a numeric string), its date, and its id. Rows added or removed while someone is paging never repeat or skip a row. `next_cursor` is `null` on the last page. A cursor belongs to the sort that made it: sending it with a different `sort` (leaving `sort` out means `newest`) is a `400` with `fields` `cursor` and `sort`, so start again from the first page when the sort changes. A corrupt cursor is a `400` with `fields` `cursor` only. Cursors from before sorting existed still page as `newest`.
+
+Pending rows and transfers are included in every order; pending rows are flagged and never counted in totals.
 
 ### `GET /api/transactions/summary`
 
-Totals over **every** row a `/api/transactions` filter matches, not one page. It takes the same parameters, checked by the same rules (`from`, `to`, `account_id`, `category_id`, `uncategorized`, `flow_type`; a backwards range, `category_id` with `uncategorized`, a bad cursor, or an unknown parameter is a `400`). `limit` and `cursor` are accepted so the list's query string can be reused, and are ignored. The list and the summary share one filter builder (`transactionFilterWhere` in `be/src/db/queries/transactions.ts`), so they always cover the same rows.
+Totals over **every** row a `/api/transactions` filter matches, not one page. It takes the same parameters, checked by the same rules (`from`, `to`, `account_id`, `category_id`, `uncategorized`, `flow_type`; a backwards range, `category_id` with `uncategorized`, a bad cursor, or an unknown parameter is a `400`). `limit`, `cursor`, and `sort` are accepted so the list's query string can be reused, and are ignored (a cursor is still checked, including against `sort`). The list and the summary share one filter builder (`transactionFilterWhere` in `be/src/db/queries/transactions.ts`), so they always cover the same rows.
 
 ```json
 {
