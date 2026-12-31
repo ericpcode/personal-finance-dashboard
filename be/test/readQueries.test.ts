@@ -483,14 +483,38 @@ describe('listTransactions', () => {
   })
 
   it('round-trips cursors and rejects bad ones', () => {
-    const at = { date: '2026-06-12', id: fakeId('txn', 14) }
+    const at = {
+      sort: 'newest' as const,
+      key: null,
+      date: '2026-06-12',
+      id: fakeId('txn', 14),
+    }
     expect(decodeCursor(encodeCursor(at))).toEqual(at)
+    const big = { ...at, sort: 'amount_desc' as const, key: '12.50' }
+    expect(decodeCursor(encodeCursor(big))).toEqual(big)
+    const raw = (v: unknown) =>
+      Buffer.from(JSON.stringify(v)).toString('base64url')
+    // A cursor from before sorting existed reads as newest.
+    expect(decodeCursor(raw([at.date, at.id]))).toEqual(at)
     for (const bad of [
       '',
       'not-base64!!',
-      encodeCursor({ date: '2026-13-45', id: at.id }),
-      encodeCursor({ date: at.date, id: 'x; drop table' }),
+      encodeCursor({ ...at, date: '2026-13-45' }),
+      encodeCursor({ ...at, id: 'x; drop table' }),
       Buffer.from('[1,2]').toString('base64url'),
+      raw(['2026-13-45', at.id]),
+      raw(['oldest', null, at.date, at.id]),
+      // newest takes no key; amount sorts need one, unsigned, two decimals.
+      raw(['newest', '1.00', at.date, at.id]),
+      raw(['amount_desc', null, at.date, at.id]),
+      raw(['amount_desc', '-1.00', at.date, at.id]),
+      raw(['amount_asc', '1.5', at.date, at.id]),
+      raw(['amount_asc', 12.5, at.date, at.id]),
+      raw(['amount_asc', '1e3', at.date, at.id]),
+      raw(['amount_asc', '1234567890123.00', at.date, at.id]),
+      raw(['amount_asc', "1.00'; --", at.date, at.id]),
+      raw(['amount_desc', '1.00', '2026-06-12T00:00', at.id]),
+      raw(['amount_desc', '1.00', at.date, at.id, 'extra']),
     ]) {
       expect(() => decodeCursor(bad)).toThrow(InvalidCursorError)
     }

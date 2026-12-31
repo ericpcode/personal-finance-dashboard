@@ -4,10 +4,15 @@
  *
  * The URL holds only choices, never data: a preset name or custom dates, a
  * flow type, and the opaque ids the API gave for an account or category (not
- * account numbers). Every value is validated when read; anything invalid is
- * dropped silently and never echoed.
+ * account numbers), and the sort. Every value is validated when read;
+ * anything invalid is dropped silently and never echoed.
  */
-import type { FlowType, TransactionFilters } from '@/api/types.ts'
+import { transactionSortSchema } from '@/api/schemas.ts'
+import type {
+  FlowType,
+  TransactionFilters,
+  TransactionSort,
+} from '@/api/types.ts'
 import { addDays, isIsoDate } from '@/lib/time.ts'
 
 export const PAGE_SIZE = 50
@@ -27,6 +32,41 @@ export const FLOW_TYPES: { value: FlowType; label: string }[] = [
   { value: 'transfer', label: 'Transfer' },
 ]
 
+/** Sort choices, default first. Amount sorts are by size, in or out. */
+export const SORT_OPTIONS: { value: TransactionSort; label: string }[] = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'amount_desc', label: 'Largest amount first' },
+  { value: 'amount_asc', label: 'Smallest amount first' },
+]
+
+/** The Amount header's click cycle: newest, then largest, then smallest, then back. */
+export function nextAmountSort(sort: TransactionSort): TransactionSort {
+  if (sort === 'newest') return 'amount_desc'
+  if (sort === 'amount_desc') return 'amount_asc'
+  return 'newest'
+}
+
+/**
+ * Accessible names (and titles) for the header buttons: the current order and
+ * what a click does. Amount sorts are by size, so the name says so. Each starts
+ * with the column's visible word, so voice control can find it.
+ */
+export function amountSortLabel(sort: TransactionSort): string {
+  if (sort === 'amount_desc') {
+    return 'Sort by amount, currently largest first. Click for smallest first.'
+  }
+  if (sort === 'amount_asc') {
+    return 'Sort by amount, currently smallest first. Click for newest first.'
+  }
+  return 'Sort by amount. Click for largest first (money in or out).'
+}
+
+export function dateSortLabel(sort: TransactionSort): string {
+  return sort === 'newest'
+    ? 'Sort by date, currently newest first.'
+    : 'Sort by date. Click for newest first.'
+}
+
 /** The category choice that means "rows with no category". Not a real id. */
 export const UNCATEGORIZED = 'uncategorized'
 
@@ -39,6 +79,11 @@ export type Filters = {
   /** A category id, or UNCATEGORIZED. One field, so choosing one clears the other. */
   category?: string
   flow?: FlowType
+  /**
+   * The order. Not a filter (it never changes which rows match), but kept in
+   * the URL the same way. Only a non-default sort is stored.
+   */
+  sort?: Exclude<TransactionSort, 'newest'>
 }
 
 // Ids are opaque tokens from the API: letters, digits, dash, underscore.
@@ -66,6 +111,8 @@ export function parseFilters(params: URLSearchParams): Filters {
   if (category && ID.test(category)) filters.category = category
   const flow = params.get('flow')
   if (flow && FLOW_VALUES.includes(flow)) filters.flow = flow as FlowType
+  const sort = transactionSortSchema.safeParse(params.get('sort'))
+  if (sort.success && sort.data !== 'newest') filters.sort = sort.data
   return filters
 }
 
@@ -82,11 +129,18 @@ export function toSearchParams(filters: Filters): URLSearchParams {
   if (filters.account) params.set('account', filters.account)
   if (filters.category) params.set('category', filters.category)
   if (filters.flow) params.set('flow', filters.flow)
+  if (filters.sort) params.set('sort', filters.sort)
   return params
 }
 
+/** Whether anything is filtered (the sort alone does not count). */
 export function hasActiveFilters(filters: Filters): boolean {
-  return toSearchParams(filters).toString() !== ''
+  return toSearchParams({ ...filters, sort: undefined }).toString() !== ''
+}
+
+/** Clearing the filters keeps the chosen sort. */
+export function clearedFilters(filters: Filters): Filters {
+  return filters.sort ? { sort: filters.sort } : {}
 }
 
 /**
@@ -151,5 +205,6 @@ export function toApiFilters(
   if (filters.category === UNCATEGORIZED) api.uncategorized = true
   else if (filters.category) api.categoryId = filters.category
   if (filters.flow) api.flowType = filters.flow
+  if (filters.sort) api.sort = filters.sort
   return api
 }

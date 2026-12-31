@@ -71,20 +71,27 @@ export function useSpendingPeriod(
 }
 
 /**
- * Transactions, newest first, a page at a time by cursor. The filters are part
- * of the query key, so changing a filter starts again from the first page
- * (no stale cursor), while the previous rows stay on screen until the new
- * first page arrives. Pass null to hold off (for example, an invalid range).
+ * Transactions in the chosen order, a page at a time by cursor. The filters
+ * and the sort are part of the query key, so changing either starts again
+ * from the first page (no stale cursor, and a cursor never crosses sorts).
+ * After a filter change the previous rows stay on screen (dimmed) until the
+ * new first page arrives; after a sort change they do not, because rows in
+ * the old order would look like the new order. Pass null to hold off (for
+ * example, an invalid range).
  */
 export function useTransactions(filters: TransactionFilters | null) {
   const client = useApi()
+  const sort = filters?.sort ?? 'newest'
   return useInfiniteQuery({
     queryKey: ['transactions', filters],
     queryFn: ({ pageParam }) =>
       client.getTransactions({ ...filters, cursor: pageParam }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, previousQuery) => {
+      const before = previousQuery?.queryKey[1] as TransactionFilters | null
+      return (before?.sort ?? 'newest') === sort ? previous : undefined
+    },
     enabled: filters !== null,
   })
 }

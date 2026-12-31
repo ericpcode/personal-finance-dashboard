@@ -9,7 +9,11 @@
  * UI never computes with money.
  */
 import { ApiError } from '@/api/errors.ts'
-import type { ApiClient, TransactionFilters } from '@/api/types.ts'
+import type {
+  ApiClient,
+  TransactionFilters,
+  TransactionSort,
+} from '@/api/types.ts'
 import {
   addDays,
   addMonths,
@@ -792,6 +796,30 @@ export function createDemoData(now: Date = new Date()) {
 }
 
 /** An ApiClient backed by fake data. Makes no network requests. */
+/** Absolute size in BigInt cents, from the money string (never a float). */
+function absCents(amount: string): bigint {
+  const cents = BigInt(amount.replace('.', ''))
+  return cents < 0n ? -cents : cents
+}
+
+const compare = (a: string | bigint, b: string | bigint) =>
+  a < b ? -1 : a > b ? 1 : 0
+
+/**
+ * The API's orders: newest is date desc, then id desc; the amount sorts are
+ * by absolute size, with the same date desc, id desc tiebreak.
+ */
+export function sortTransactions<
+  T extends { id: string; date: string; amount: string },
+>(rows: readonly T[], sort: TransactionSort): T[] {
+  const newest = (a: T, b: T) => compare(b.date, a.date) || compare(b.id, a.id)
+  return [...rows].sort((a, b) => {
+    if (sort === 'newest') return newest(a, b)
+    const size = compare(absCents(a.amount), absCents(b.amount))
+    return (sort === 'amount_desc' ? -size : size) || newest(a, b)
+  })
+}
+
 export function createDemoClient(now?: Date): ApiClient {
   const data = createDemoData(now)
   /** Every demo transaction the filters match, checked like the real API. */
@@ -846,17 +874,26 @@ export function createDemoClient(now?: Date): ApiClient {
       return data.spendingFor(o ?? {}, o?.level ?? 'top')
     },
     getTransactions: async (f: TransactionFilters = {}) => {
-      const matching = matchingTransactions(f)
+      const sort = f.sort ?? 'newest'
+      const matching = sortTransactions(matchingTransactions(f), sort)
       const limit = f.limit ?? 50
-      // The cursor is the id of the last item already returned.
-      const start = f.cursor
-        ? matching.findIndex((t) => t.id === f.cursor) + 1
-        : 0
+      // The cursor is "<sort>:<id of the last item already returned>". Like
+      // the real API, one from another sort, or naming no row, is refused
+      // (never silently restarted from the first page).
+      let start = 0
+      if (f.cursor) {
+        const [cursorSort, id] = f.cursor.split(':')
+        const at = matching.findIndex((t) => t.id === id)
+        if (cursorSort !== sort || at < 0) throw new ApiError('bad_request')
+        start = at + 1
+      }
       const items = matching.slice(start, start + limit)
       const end = start + items.length
+      const last = items.at(-1)
       return {
         items,
-        next_cursor: end < matching.length ? (items.at(-1)?.id ?? null) : null,
+        next_cursor:
+          end < matching.length && last ? `${sort}:${last.id}` : null,
       }
     },
     getTransactionSummary: async (f = {}): Promise<TransactionSummary> => {

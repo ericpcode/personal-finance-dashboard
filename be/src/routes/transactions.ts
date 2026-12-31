@@ -1,12 +1,15 @@
 import { type Request, Router } from 'express'
 import { z } from 'zod'
 import {
+  CursorSortMismatchError,
   DEFAULT_PAGE_SIZE,
-  decodeCursor,
+  DEFAULT_SORT,
+  decodeCursorFor,
   InvalidCursorError,
   listTransactions,
   MAX_PAGE_SIZE,
   summarizeTransactions,
+  TRANSACTION_SORTS,
   type TransactionsMatch,
 } from '../db/queries/transactions.js'
 import { ApiError } from '../http/errors.js'
@@ -15,8 +18,8 @@ import { flowTypeParam, isoDate, parseQuery, uuid } from './params.js'
 
 /**
  * One query schema for the list and its summary, so both accept exactly the
- * same filters. The summary accepts (and ignores) limit and cursor, so the
- * list's own query string can be reused as is.
+ * same filters. The summary accepts (and ignores) limit, cursor and sort, so
+ * the list's own query string can be reused as is.
  */
 const query = z.strictObject({
   limit: z.coerce
@@ -27,6 +30,8 @@ const query = z.strictObject({
     .default(DEFAULT_PAGE_SIZE),
   // Bounded: a cursor is a short opaque string.
   cursor: z.string().min(1).max(200).optional(),
+  // Order only; never changes which rows match.
+  sort: z.enum(TRANSACTION_SORTS).default(DEFAULT_SORT),
   from: isoDate.optional(),
   to: isoDate.optional(),
   account_id: uuid.optional(),
@@ -48,8 +53,13 @@ function parseTransactionsQuery(req: Request) {
   }
   if (q.cursor) {
     try {
-      decodeCursor(q.cursor)
+      decodeCursorFor(q.cursor, q.sort)
     } catch (error) {
+      // A valid cursor from another sort names both, so the caller can tell
+      // it apart from a corrupt cursor.
+      if (error instanceof CursorSortMismatchError) {
+        throw new ApiError('invalid_request', ['cursor', 'sort'])
+      }
       if (error instanceof InvalidCursorError) {
         throw new ApiError('invalid_request', ['cursor'])
       }
@@ -80,6 +90,7 @@ export function transactionsRouter({ db }: RouteContext): Router {
       await listTransactions(db, {
         ...match,
         limit: q.limit,
+        sort: q.sort,
         cursor: q.cursor,
       }),
     )

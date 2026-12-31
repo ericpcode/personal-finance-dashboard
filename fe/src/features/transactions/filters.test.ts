@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   PAGE_SIZE,
+  amountSortLabel,
+  clearedFilters,
+  dateSortLabel,
+  nextAmountSort,
+  countActiveFilters,
   hasActiveFilters,
+  hasSummaryFilters,
   parseFilters,
   resolveRange,
   toApiFilters,
@@ -139,5 +145,81 @@ describe('toApiFilters', () => {
     const api = toApiFilters({ category: UNCATEGORIZED }, {})
     expect(api.uncategorized).toBe(true)
     expect(api.categoryId).toBeUndefined()
+  })
+})
+
+describe('sort in the URL', () => {
+  it('reads a non-default sort and drops newest, unknown or repeated junk', () => {
+    expect(parse('sort=amount_desc')).toEqual({ sort: 'amount_desc' })
+    expect(parse('sort=amount_asc&flow=income')).toEqual({
+      sort: 'amount_asc',
+      flow: 'income',
+    })
+    // The default is never stored, so "Newest first" keeps a clean URL.
+    expect(parse('sort=newest')).toEqual({})
+    for (const bad of [
+      'sort=largest',
+      'sort=AMOUNT_DESC',
+      'sort=',
+      'sort=<x>',
+    ]) {
+      expect(parse(bad)).toEqual({})
+    }
+  })
+
+  it('round-trips, and writes nothing for the default', () => {
+    const f = { flow: 'expense' as const, sort: 'amount_asc' as const }
+    expect(toSearchParams(f).toString()).toBe('flow=expense&sort=amount_asc')
+    expect(parse(toSearchParams(f).toString())).toEqual(f)
+    expect(toSearchParams({}).toString()).toBe('')
+  })
+
+  it('is not a filter: not counted, not active, no summary', () => {
+    const f = { sort: 'amount_desc' as const }
+    expect(hasActiveFilters(f)).toBe(false)
+    expect(countActiveFilters(f)).toBe(0)
+    expect(hasSummaryFilters(f)).toBe(false)
+    expect(countActiveFilters({ ...f, flow: 'income' })).toBe(1)
+  })
+
+  it('clearing the filters keeps the sort', () => {
+    expect(
+      clearedFilters({ sort: 'amount_asc', flow: 'income', account: 'a1' }),
+    ).toEqual({ sort: 'amount_asc' })
+    expect(clearedFilters({ flow: 'income' })).toEqual({})
+  })
+
+  it('becomes the API sort, left out for newest', () => {
+    expect(toApiFilters({ sort: 'amount_desc' }, {})).toEqual({
+      limit: PAGE_SIZE,
+      sort: 'amount_desc',
+    })
+    expect(toApiFilters({}, {})).toEqual({ limit: PAGE_SIZE })
+  })
+})
+
+describe('header sorting', () => {
+  it('Amount cycles newest, largest, smallest, back to newest', () => {
+    expect(nextAmountSort('newest')).toBe('amount_desc')
+    expect(nextAmountSort('amount_desc')).toBe('amount_asc')
+    expect(nextAmountSort('amount_asc')).toBe('newest')
+  })
+
+  it('names say the current order and what a click does', () => {
+    expect(amountSortLabel('newest')).toBe(
+      'Sort by amount. Click for largest first (money in or out).',
+    )
+    expect(amountSortLabel('amount_desc')).toBe(
+      'Sort by amount, currently largest first. Click for smallest first.',
+    )
+    expect(amountSortLabel('amount_asc')).toBe(
+      'Sort by amount, currently smallest first. Click for newest first.',
+    )
+    expect(dateSortLabel('newest')).toBe(
+      'Sort by date, currently newest first.',
+    )
+    expect(dateSortLabel('amount_desc')).toBe(
+      'Sort by date. Click for newest first.',
+    )
   })
 })

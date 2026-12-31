@@ -155,6 +155,8 @@ export function createHttpClient(options: HttpClientOptions): ApiClient {
     getTransactions: (f) =>
       get('/transactions', transactionsSchema, {
         limit: f?.limit,
+        // Left out for the default, so existing URLs and logs look the same.
+        sort: f?.sort === 'newest' ? undefined : f?.sort,
         cursor: f?.cursor,
         from: f?.from,
         to: f?.to,
